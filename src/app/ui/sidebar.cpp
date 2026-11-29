@@ -12,7 +12,9 @@
 #include <imgui.h>
 
 #include <spdlog/spdlog.h>
+#ifndef VF_MOBILE
 #include <imgui_impl_glfw.h>
+#endif
 #include <imgui_impl_vulkan.h>
 
 namespace vf {
@@ -24,8 +26,10 @@ void App::drawHud()
         drawGameHud(); // no editor chrome while playing
         return;
     }
+#ifndef VF_GAME_ONLY
     drawSidebar();
     drawSceneOverlays();
+#endif
 }
 
 void App::drawSidebar()

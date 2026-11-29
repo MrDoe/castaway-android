@@ -1,4 +1,5 @@
 #include "render/svo_pass.hpp"
+#include <core/paths.hpp>
 #include <core/log.hpp>
 #include <cstring>
 #include <fstream>
@@ -128,7 +129,7 @@ bool SvoPass::init(const Context& ctx)
     if (vkCreatePipelineLayout(dev, &pli, nullptr, &m_layout) != VK_SUCCESS)
         return false;
 
-    auto spirv = loadSpirv(std::string(VOXELFORGE_SHADER_DIR) + "/svo_raymarch.comp.spv");
+    auto spirv = loadSpirv(std::string(vf::shaderDir()) + "/svo_raymarch.comp.spv");
     if (spirv.empty())
         return false;
     VkShaderModuleCreateInfo mci { VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO };

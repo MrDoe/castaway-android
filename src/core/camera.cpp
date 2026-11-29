@@ -57,6 +57,12 @@ glm::vec3 Camera::computeMove(bool fwdKey, bool backKey, bool leftKey, bool righ
 
 void Camera::update(const Window& win, float dt)
 {
+#ifdef VF_MOBILE
+    // Android game mode drives the eye from the player; touch-look is
+    // applied by updateGame(), so there is no free-fly camera here.
+    (void)win; (void)dt;
+    return;
+#else
     constexpr float kBoost = 3.5f;
     constexpr float kSlow = 0.25f;
 
@@ -86,6 +92,7 @@ void Camera::update(const Window& win, float dt)
     // readout anywhere, so the speed was a secret the user had to discover.
     // The speed is now an explicit setting in the Render panel (VIEW group),
     // and the wheel scrolls the sidebar instead.
+#endif
 }
 
 } // namespace vf

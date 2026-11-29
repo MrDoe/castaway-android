@@ -172,11 +172,18 @@ void App::applyWorldReload()
     m_dragging = false;
     // Preserve the current physical button state so a reload during a held
     // click cannot manufacture a fresh stamp edge on the next frame.
+#ifdef VF_MOBILE
+    // Touch input has no held mouse/keyboard buttons to preserve across a
+    // world reload; the virtual stick state lives in Window.
+    m_lmbWasDown = false;
+    m_ctrlWasDown = false;
+#else
     m_lmbWasDown =
         glfwGetMouseButton(m_window.handle(), GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
     m_ctrlWasDown =
         glfwGetKey(m_window.handle(), GLFW_KEY_LEFT_CONTROL) == GLFW_PRESS ||
         glfwGetKey(m_window.handle(), GLFW_KEY_RIGHT_CONTROL) == GLFW_PRESS;
+#endif
     // swap the freshly synthesized SVO buffers under an idle device
     vkDeviceWaitIdle(m_ctx.device());
     const auto& g = m_layers.gpu();

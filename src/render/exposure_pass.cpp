@@ -1,4 +1,5 @@
 #include "render/exposure_pass.hpp"
+#include <core/paths.hpp>
 
 #include <core/log.hpp>
 #include <fstream>
@@ -45,7 +46,7 @@ bool ExposurePass::init(const Context& ctx)
     if (vkCreatePipelineLayout(dev, &pli, nullptr, &m_layout) != VK_SUCCESS)
         return false;
 
-    const auto spirv = loadSpirv(std::string(VOXELFORGE_SHADER_DIR) + "/exposure.comp.spv");
+    const auto spirv = loadSpirv(std::string(vf::shaderDir()) + "/exposure.comp.spv");
     if (spirv.empty())
         return false;
     VkShaderModuleCreateInfo mci { VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO };

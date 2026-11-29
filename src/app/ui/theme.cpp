@@ -4,7 +4,9 @@
 #include "app/app.hpp"
 
 #include <imgui.h>
+#ifndef VF_MOBILE
 #include <imgui_impl_glfw.h>
+#endif
 #include <imgui_impl_vulkan.h>
 
 #include <spdlog/spdlog.h>
@@ -88,7 +90,12 @@ void App::initImGui()
     // idempotent). The UI-settings manifest key uiFontScale drives the scale.
     m_uiBaseStyle = style;
 
+#ifndef VF_MOBILE
     ImGui_ImplGlfw_InitForVulkan(m_window.handle(), true);
+#else
+    // No GLFW on Android: touch events are translated into ImGui mouse
+    // events by App::feedTouchToImGui() each frame, before NewFrame().
+#endif
 
     ImGui_ImplVulkan_InitInfo vi {};
     vi.Instance = m_ctx.instance();

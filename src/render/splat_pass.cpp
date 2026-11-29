@@ -1,4 +1,5 @@
 #include "render/splat_pass.hpp"
+#include <core/paths.hpp>
 #include "voxel/chunk_index.hpp"
 #include "voxel/surfelize.hpp"
 #include <core/log.hpp>
@@ -353,7 +354,7 @@ bool SplatPass::initTileResources(const Context& ctx)
     auto makeCompute = [&](const char* name, VkPipeline* out,
                            const int32_t* specIds = nullptr,
                            const int32_t* specVals = nullptr, uint32_t nSpec = 0) {
-        auto spirv = loadSpirv(std::string(VOXELFORGE_SHADER_DIR) + "/" + name);
+        auto spirv = loadSpirv(std::string(vf::shaderDir()) + "/" + name);
         if (spirv.empty())
             return false;
         VkShaderModule mod = makeModule(dev, spirv);
@@ -481,8 +482,8 @@ bool SplatPass::initTileResources(const Context& ctx)
 bool SplatPass::createPipelines(VkFormat hdrFormat)
 {
     VkDevice dev = m_ctx->device();
-    auto vsSpirv = loadSpirv(std::string(VOXELFORGE_SHADER_DIR) + "/splat.vert.spv");
-    auto fsSpirv = loadSpirv(std::string(VOXELFORGE_SHADER_DIR) + "/splat.frag.spv");
+    auto vsSpirv = loadSpirv(std::string(vf::shaderDir()) + "/splat.vert.spv");
+    auto fsSpirv = loadSpirv(std::string(vf::shaderDir()) + "/splat.frag.spv");
     if (vsSpirv.empty() || fsSpirv.empty())
         return false;
     VkShaderModule vsm = makeModule(dev, vsSpirv);
@@ -1306,7 +1307,7 @@ void SplatPass::patchChunkSurfels(uint32_t chunk, const void* data, size_t bytes
 bool SplatPass::createCullPipeline()
 {
     VkDevice dev = m_ctx->device();
-    auto spirv = loadSpirv(std::string(VOXELFORGE_SHADER_DIR) + "/splat_cull.comp.spv");
+    auto spirv = loadSpirv(std::string(vf::shaderDir()) + "/splat_cull.comp.spv");
     if (spirv.empty())
         return false;
     VkShaderModule mod = makeModule(dev, spirv);
@@ -1683,7 +1684,7 @@ bool SplatPass::createDepthResources(uint32_t w, uint32_t h)
                    VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &hMip0Di, nullptr };
         vkUpdateDescriptorSets(dev, 2, hw, 0, nullptr);
         // compute pipeline
-        auto spirv = loadSpirv(std::string(VOXELFORGE_SHADER_DIR) + "/splat_hiz.comp.spv");
+        auto spirv = loadSpirv(std::string(vf::shaderDir()) + "/splat_hiz.comp.spv");
         if (spirv.empty()) return false;
         VkShaderModule mod = makeModule(dev, spirv);
         if (!mod) return false;

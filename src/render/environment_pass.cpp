@@ -1,4 +1,5 @@
 #include "render/environment_pass.hpp"
+#include <core/paths.hpp>
 #include <core/log.hpp>
 #include <fstream>
 #include <spdlog/spdlog.h>
@@ -29,7 +30,7 @@ bool EnvironmentPass::init(const Context& ctx)
     VkPipelineLayoutCreateInfo pli{ VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO };
     pli.setLayoutCount=1; pli.pSetLayouts=&m_setLayout; pli.pushConstantRangeCount=1; pli.pPushConstantRanges=&pc;
     if (vkCreatePipelineLayout(dev, &pli, nullptr, &m_layout) != VK_SUCCESS) return false;
-    auto spirv = loadSpirv(std::string(VOXELFORGE_SHADER_DIR) + "/env_map.comp.spv");
+    auto spirv = loadSpirv(std::string(vf::shaderDir()) + "/env_map.comp.spv");
     if (spirv.empty()) return false;
     VkShaderModuleCreateInfo mci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
     mci.codeSize = spirv.size(); mci.pCode = reinterpret_cast<const uint32_t*>(spirv.data());

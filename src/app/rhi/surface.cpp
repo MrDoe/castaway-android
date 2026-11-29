@@ -11,11 +11,29 @@
 #include <imgui.h>
 #include <imgui_impl_vulkan.h>
 
+#include <cstdlib>
 #include <limits>
 #include <spdlog/spdlog.h>
 
 namespace vf {
 namespace app {
+namespace {
+
+// Render the 3D view into a smaller offscreen image and let the existing
+// swapchain blit upscale it. ImGui keeps drawing at full panel resolution, so
+// menus and HUD text stay crisp. Unset = bit-exact desktop behaviour.
+float offscreenScale()
+{
+    if (const char* e = std::getenv("VF_RENDER_SCALE")) {
+        const float v = float(std::atof(e));
+        if (v >= 0.25f && v <= 1.0f)
+            return v;
+        spdlog::warn("VF_RENDER_SCALE='{}' ignored (use 0.25..1)", e);
+    }
+    return 1.0f;
+}
+
+} // namespace
 
 bool App::initWindow(const Args& args)
 {
@@ -200,8 +218,10 @@ void App::handleResize()
 {
     vkDeviceWaitIdle(m_ctx.device());
     glm::ivec2 fbs = m_window.framebufferSize();
+    const float scale = offscreenScale();
     if (!m_swapchain.recreate(uint32_t(fbs.x), uint32_t(fbs.y)) ||
-        !createOffscreen(m_swapchain.extent().width, m_swapchain.extent().height))
+        !createOffscreen(uint32_t(m_swapchain.extent().width * scale),
+                         uint32_t(m_swapchain.extent().height * scale)))
         spdlog::error("resize failed");
     else if (getenv("VF_TRACE"))
         spdlog::info("swapchain recreate: {}x{} framebuffer, {} swapchain images",
@@ -314,7 +334,7 @@ void App::uploadLightSources()
 
 bool App::initVulkan()
 {
-    if (!m_ctx.init(m_window.handle(), true))
+    if (!m_ctx.init(m_window.surfaceProvider(), true))
         return false;
 
     glm::ivec2 fb = m_window.framebufferSize();
@@ -513,7 +533,9 @@ bool App::initVulkan()
         }
     }
 
-    if (!createOffscreen(m_swapchain.extent().width, m_swapchain.extent().height))
+    const float scale = offscreenScale();
+    if (!createOffscreen(uint32_t(m_swapchain.extent().width * scale),
+                         uint32_t(m_swapchain.extent().height * scale)))
         return false;
 
     // Hard-edge fit and crease bridges are baked into the stream. Read launch

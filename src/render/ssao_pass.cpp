@@ -1,4 +1,5 @@
 #include "render/ssao_pass.hpp"
+#include <core/paths.hpp>
 #include <core/log.hpp>
 #include <fstream>
 #include <spdlog/spdlog.h>
@@ -39,7 +40,7 @@ bool SSAOPass::init(const Context& ctx)
     if (vkCreatePipelineLayout(dev, &pli, nullptr, &m_layout) != VK_SUCCESS) return false;
 
     auto makePipeline = [&](const char* spirvName, VkPipeline* out) {
-        auto spirv = loadSpirv(std::string(VOXELFORGE_SHADER_DIR) + "/" + spirvName);
+        auto spirv = loadSpirv(std::string(vf::shaderDir()) + "/" + spirvName);
         if (spirv.empty()) return false;
         VkShaderModuleCreateInfo mci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
         mci.codeSize = spirv.size(); mci.pCode = reinterpret_cast<const uint32_t*>(spirv.data());

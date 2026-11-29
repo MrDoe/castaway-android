@@ -17,7 +17,9 @@
 #include <cstring>
 
 #include <imgui.h>
+#ifndef VF_MOBILE
 #include <imgui_impl_glfw.h>
+#endif
 #include <imgui_impl_vulkan.h>
 
 #include <spdlog/spdlog.h>
@@ -421,7 +423,11 @@ int App::recordInteractiveFrame(FrameSync& fr, const FrameInputs& fx)
                    &blit, VK_FILTER_LINEAR);
 
     ImGui_ImplVulkan_NewFrame();
+#ifndef VF_MOBILE
     ImGui_ImplGlfw_NewFrame();
+#else
+    feedTouchToImGui();
+#endif
     ImGui::NewFrame();
     drawHud();
     drawTimeline();

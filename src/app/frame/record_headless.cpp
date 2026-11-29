@@ -17,7 +17,9 @@
 #include <cstring>
 
 #include <imgui.h>
+#ifndef VF_MOBILE
 #include <imgui_impl_glfw.h>
+#endif
 #include <imgui_impl_vulkan.h>
 
 #include <spdlog/spdlog.h>

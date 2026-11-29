@@ -2,6 +2,7 @@
 // VF_TEST_MESH_IMPORT headless hook (so CI exercises the real import path, not
 // a parallel one).
 #include "app/app.hpp"
+#include <core/paths.hpp>
 
 #include <algorithm>
 
@@ -14,7 +15,7 @@ void App::rescanMeshFiles()
 {
     m_meshFiles.clear();
     namespace fs = std::filesystem;
-    const fs::path assetDir(std::string(VOXELFORGE_ASSET_DIR));
+    const fs::path assetDir(std::string(vf::assetDir()));
     auto addFile = [&](const fs::path& path) {
         std::error_code ec;
         if (!fs::is_regular_file(path, ec) || ec)

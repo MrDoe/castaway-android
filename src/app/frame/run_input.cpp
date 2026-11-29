@@ -87,6 +87,7 @@ bool App::updateCamera(float dt)
 // m_latchedHover, which this path leaves alone, so the tint stays on screen
 // while a field is typed into (the same reason resizing the brush from the
 // sidebar does not blink it out).
+#ifndef VF_MOBILE
 void App::drainInputWhileTextFocused()
 {
     GLFWwindow* hw = m_window.handle();
@@ -97,6 +98,9 @@ void App::drainInputWhileTextFocused()
                     glfwGetKey(hw, GLFW_KEY_RIGHT_CONTROL) == GLFW_PRESS;
     m_hoverHit.hit = false;
 }
+#else
+void App::drainInputWhileTextFocused() {}
+#endif
 
 // Picking, the brush stamp, and the two gizmo drags. The whole block is one
 // scope in the original frame body and the inner scopes interlock (a ring hit
@@ -152,6 +156,7 @@ vf::voxel::PickHit App::pickAtWindowPos(double mx, double my)
     return hit;
 }
 
+#ifndef VF_MOBILE
 void App::processInput(bool textCaptures, bool rotateLiveTest)
 {
     // A text field owns the keyboard. Drain the buttons, touch nothing else:
@@ -686,6 +691,9 @@ void App::processInput(bool textCaptures, bool rotateLiveTest)
         }
     }
 }
+#else
+void App::processInput(bool, bool) {}
+#endif
 
 } // namespace app
 } // namespace vf

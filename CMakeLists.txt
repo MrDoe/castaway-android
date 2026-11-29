@@ -5,6 +5,14 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+# Game-only Android port (NativeActivity). Desktop builds are untouched when
+# this is OFF; the mobile build still shares vf_core/vf_rhi/vf_render/vf_game.
+option(VF_MOBILE "Build the game-only Android port" OFF)
+if(VF_MOBILE)
+    # Every library TU needs to see the platform switch (camera, world, app).
+    add_compile_definitions(VF_MOBILE=1 VF_GAME_ONLY=1)
+endif()
+
 if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE RelWithDebInfo)
 endif()
@@ -26,13 +34,15 @@ FetchContent_Declare(spdlog GIT_REPOSITORY https://github.com/gabime/spdlog.git
 FetchContent_MakeAvailable(spdlog)
 
 # ---- GLFW -----------------------------------------------------------------
-set(GLFW_BUILD_DOCS OFF CACHE BOOL "" FORCE)
-set(GLFW_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
-set(GLFW_INSTALL OFF CACHE BOOL "" FORCE)
-FetchContent_Declare(glfw GIT_REPOSITORY https://github.com/glfw/glfw.git
-                     GIT_TAG 3.4 GIT_SHALLOW TRUE)
-FetchContent_MakeAvailable(glfw)
+if(NOT VF_MOBILE)
+    set(GLFW_BUILD_DOCS OFF CACHE BOOL "" FORCE)
+    set(GLFW_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+    set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+    set(GLFW_INSTALL OFF CACHE BOOL "" FORCE)
+    FetchContent_Declare(glfw GIT_REPOSITORY https://github.com/glfw/glfw.git
+                         GIT_TAG 3.4 GIT_SHALLOW TRUE)
+    FetchContent_MakeAvailable(glfw)
+endif()
 
 # A packaged build looks for assets/ and shaders/ in the working folder instead
 # of this source tree (the launcher changes into the package folder).
@@ -90,23 +100,36 @@ FetchContent_Declare(imgui GIT_REPOSITORY https://github.com/ocornut/imgui.git
 FetchContent_GetProperties(imgui)
 if(NOT imgui_POPULATED)
     FetchContent_Populate(imgui)
-    add_library(imgui_core STATIC
+    set(VF_IMGUI_SOURCES
         ${imgui_SOURCE_DIR}/imgui.cpp
         ${imgui_SOURCE_DIR}/imgui_draw.cpp
         ${imgui_SOURCE_DIR}/imgui_tables.cpp
         ${imgui_SOURCE_DIR}/imgui_widgets.cpp
-        ${imgui_SOURCE_DIR}/backends/imgui_impl_glfw.cpp
         ${imgui_SOURCE_DIR}/backends/imgui_impl_vulkan.cpp)
+    if(NOT VF_MOBILE)
+        list(APPEND VF_IMGUI_SOURCES ${imgui_SOURCE_DIR}/backends/imgui_impl_glfw.cpp)
+    endif()
+    add_library(imgui_core STATIC ${VF_IMGUI_SOURCES})
     target_include_directories(imgui_core PUBLIC ${imgui_SOURCE_DIR}
                                                  ${imgui_SOURCE_DIR}/backends)
-    target_link_libraries(imgui_core PUBLIC glfw Vulkan::Vulkan)
+    if(VF_MOBILE)
+        target_link_libraries(imgui_core PUBLIC Vulkan::Vulkan)
+    else()
+        target_link_libraries(imgui_core PUBLIC glfw Vulkan::Vulkan)
+    endif()
     target_compile_options(imgui_core PRIVATE -Wno-attributes)
 endif()
 
 # ---- engine libraries -------------------------------------------------------
-add_library(vf_platform STATIC src/platform/window.cpp)
+if(VF_MOBILE)
+    add_library(vf_platform STATIC src/platform/window_android.cpp
+                                    src/platform/android_assets.cpp)
+    target_link_libraries(vf_platform PUBLIC Vulkan::Vulkan vf_glm spdlog::spdlog)
+else()
+    add_library(vf_platform STATIC src/platform/window.cpp)
+    target_link_libraries(vf_platform PUBLIC glfw Vulkan::Vulkan vf_glm spdlog::spdlog)
+endif()
 target_include_directories(vf_platform PUBLIC src)
-target_link_libraries(vf_platform PUBLIC glfw Vulkan::Vulkan vf_glm spdlog::spdlog)
 
 add_library(vf_core STATIC src/core/camera.cpp
                           src/voxel/layered_world.cpp src/voxel/voxel_field.cpp
@@ -306,9 +329,8 @@ endforeach()
 add_custom_target(vf_shaders ALL DEPENDS ${VF_SHADER_SPVS})
 
 # ---- app ------------------------------------------------------------------------
-add_executable(voxelforge
+set(VF_APP_SOURCES
     # game mode: app/game/ over the pure rules in the vf_game library
-    src/app/main.cpp
     src/app/chat_ui.cpp
     # One translation unit per subsystem; see src/app/app.hpp for the map.
     src/app/cli/args.cpp
@@ -360,10 +382,37 @@ add_executable(voxelforge
     src/app/game/game_script.cpp
     src/app/game/game_audio.cpp
     src/audio/audio_engine.cpp)
+
+if(VF_MOBILE)
+    add_executable(voxelforge ${VF_APP_SOURCES}
+        src/app/android_main.cpp
+        src/app/game/game_touch.cpp
+        src/app/ui/touch_input.cpp)
+else()
+    add_executable(voxelforge src/app/main.cpp ${VF_APP_SOURCES})
+endif()
 target_compile_definitions(voxelforge PRIVATE
     VOXELFORGE_SHADER_DIR="${VF_SHADER_PATH}")
 target_link_libraries(voxelforge PRIVATE vf_render vf_game vf_core imgui_core
                                          vf_miniaudio)
+if(VF_MOBILE)
+    # armv9-a is the common denominator of the A720 and A520 cores; the
+    # renderer and the CPU bakes also run on the little cores.
+    target_compile_options(voxelforge PRIVATE -march=armv9-a)
+    # Play requires 16 KB page-aligned shared libraries for Android 15+.
+    target_link_options(voxelforge PRIVATE -Wl,-z,max-page-size=16384)
+    find_path(VF_GLUE_ROOT android/native_app_glue/android_native_app_glue.h
+              PATHS ${CMAKE_ANDROID_NDK}/sources/android NO_DEFAULT_PATH)
+    if(VF_GLUE_ROOT)
+        add_library(vf_native_app_glue STATIC
+            ${VF_GLUE_ROOT}/android/native_app_glue/android_native_app_glue.c)
+        target_include_directories(vf_native_app_glue PUBLIC ${VF_GLUE_ROOT})
+        target_include_directories(vf_platform PRIVATE ${VF_GLUE_ROOT})
+        target_link_libraries(voxelforge PRIVATE vf_native_app_glue log android)
+    else()
+        message(FATAL_ERROR "VF_MOBILE needs the NDK android_native_app_glue sources")
+    endif()
+endif()
 add_dependencies(voxelforge vf_shaders)
 add_custom_target(world DEPENDS ${VF_HEIGHTMAP_PNG} ${VF_WORLD_LAYERS})
 

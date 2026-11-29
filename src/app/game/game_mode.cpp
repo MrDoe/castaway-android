@@ -16,6 +16,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
+#include <cstring>
 #include <filesystem>
 
 namespace vf {
@@ -657,6 +659,7 @@ void App::gameNewGame()
     spdlog::info("game: starting over");
 }
 
+#ifndef VF_MOBILE // GLFW key codes do not exist in the Android build
 GameKeys App::gamePollKeys()
 {
     GameKeys k;
@@ -677,6 +680,7 @@ GameKeys App::gamePollKeys()
     k.dig = m_window.mouseCaptured() && m_window.mouseDown(GLFW_MOUSE_BUTTON_LEFT);
     return k;
 }
+#endif // VF_MOBILE
 
 void App::gameFootsteps(bool moving, bool run, float walkedBefore, float dt)
 {
@@ -775,6 +779,18 @@ void App::gameInitSettings()
     s.furDensity = m_furPerCell;
     s.furLength = m_furLength;
     s.furOpacity = m_furOpacity;
+    // A launch preset is the mobile default: it applies to a fresh save,
+    // while a player's saved choices still win on later launches.
+    if (const char* preset = getenv("VF_GAME_PRESET")) {
+        if (!strcmp(preset, "low"))
+            s.apply(vf::game::Preset::Low);
+        else if (!strcmp(preset, "medium"))
+            s.apply(vf::game::Preset::Medium);
+        else if (!strcmp(preset, "high"))
+            s.apply(vf::game::Preset::High);
+        else
+            spdlog::warn("VF_GAME_PRESET='{}' ignored (use low|medium|high)", preset);
+    }
     vf::game::loadSettings(g.settingsFile, s);
     gameApplySettings();
     // run.cpp applies saved player settings after the first coat was grown,
@@ -825,7 +841,7 @@ void App::gameWatchPicture(double now)
 {
     GameRuntime& g = m_game;
     const bool watching = !g.headless && !g.scripted && m_window.fullscreen() &&
-                          !glfwGetWindowAttrib(m_window.handle(), GLFW_ICONIFIED);
+                          !m_window.iconified();
     if (!g.presentWatch.stuck(m_frameIdx, now, watching))
         return;
     spdlog::warn("game: fullscreen shows no picture - switching to a window");
@@ -964,7 +980,11 @@ void App::updateGame(float dt)
         g.state.advanceClock(g.data.clock, dt);
         gameApplyClock();
     }
+#ifdef VF_MOBILE
+    GameKeys keys = g.scripted ? gameScriptKeys(dt) : gameTouchKeys();
+#else
     GameKeys keys = g.scripted ? gameScriptKeys(dt) : gamePollKeys();
+#endif
     if (g.quit)
         return;
     const bool useEdge = keys.use && !g.prevUse;
@@ -1003,7 +1023,7 @@ void App::updateGame(float dt)
     // Losing the window pauses, so a captured pointer is never held hostage.
     // A script needs no pointer and must not take the user's.
     const bool interactive = !g.headless && !g.scripted;
-    const bool focused = glfwGetWindowAttrib(m_window.handle(), GLFW_FOCUSED) != 0;
+    const bool focused = m_window.focused();
     if (interactive && g.screen == GameScreen::Playing && !focused)
         g.screen = GameScreen::Paused;
 

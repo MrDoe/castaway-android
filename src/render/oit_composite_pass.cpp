@@ -1,4 +1,5 @@
 #include "render/oit_composite_pass.hpp"
+#include <core/paths.hpp>
 
 #include <core/log.hpp>
 #include <glm/glm.hpp>
@@ -52,7 +53,7 @@ bool OitCompositePass::init(const Context& ctx)
     if (vkCreatePipelineLayout(dev, &pli, nullptr, &m_layout) != VK_SUCCESS)
         return false;
 
-    const auto spirv = loadSpirv(std::string(VOXELFORGE_SHADER_DIR) + "/oit_composite.comp.spv");
+    const auto spirv = loadSpirv(std::string(vf::shaderDir()) + "/oit_composite.comp.spv");
     if (spirv.empty())
         return false;
     VkShaderModuleCreateInfo mci { VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO };

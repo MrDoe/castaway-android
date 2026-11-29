@@ -27,7 +27,9 @@
 #include <cstring>
 
 #include <imgui.h>
+#ifndef VF_MOBILE
 #include <imgui_impl_glfw.h>
+#endif
 #include <imgui_impl_vulkan.h>
 
 #include <spdlog/spdlog.h>
@@ -294,6 +296,7 @@ int App::run(const Args& args)
                 m_studio.time = tb->clipTime;
         }
 
+#ifndef VF_GAME_ONLY
         // Studio mode: keep the object centered in the view. Track the
         // object's movement and apply the delta to the camera, so the user
         // can still orbit freely while the animation stays in frame.
@@ -316,17 +319,8 @@ int App::run(const Args& args)
                 }
             }
         }
-        // VF_TEST_ROTATE_LIVE is a synthetic, PERSISTENT preview state. It is
-        // hoisted here because two consumers need it - processInput (which must
-        // not treat a synthetic pose as a live drag) and the post-input hook
-        // that seeds it.
-        const char* testRotateLive = getenv("VF_TEST_ROTATE_LIVE");
-        const bool rotateLiveTest = testRotateLive && *testRotateLive;
-        // One flag, three consumers: updateCamera READS it (and freezes the
-        // view), processInput and handleHotkeys are gated by it. All three must
-        // see the same value for the same frame, so it travels in fx instead
-        // of each slice re-reading io.WantTextInput while the UI is rebuilt
-        // in between.
+#endif // VF_GAME_ONLY
+
         if (m_game.active) {
             // game mode owns input: no editor camera, brush or hotkeys
             fx.textCaptures = false;
@@ -334,11 +328,24 @@ int App::run(const Args& args)
             if (m_game.quit)
                 break;
         } else {
+#ifndef VF_GAME_ONLY
+            // VF_TEST_ROTATE_LIVE is a synthetic, PERSISTENT preview state.
+            // It is hoisted here because two consumers need it - processInput
+            // (which must not treat a synthetic pose as a live drag) and the
+            // post-input hook that seeds it.
+            const char* testRotateLive = getenv("VF_TEST_ROTATE_LIVE");
+            const bool rotateLiveTest = testRotateLive && *testRotateLive;
+            // One flag, three consumers: updateCamera READS it (and freezes
+            // the view), processInput and handleHotkeys are gated by it. It
+            // travels in fx so the slices cannot disagree mid-frame.
             fx.textCaptures = updateCamera(dt);
             processInput(fx.textCaptures, rotateLiveTest);
             runPostInputTestHooks(testRotateLive);
             updateBrushPreview();
             handleHotkeys(fx.textCaptures, fx.headlessRun);
+#else
+            fx.textCaptures = false; // unreachable in a game-only build
+#endif
         }
 
         FrameSync& fr = waitFrameSlot();
@@ -364,7 +371,9 @@ int App::run(const Args& args)
         m_uiSampler = VK_NULL_HANDLE;
     }
     ImGui_ImplVulkan_Shutdown();
+#ifndef VF_MOBILE
     ImGui_ImplGlfw_Shutdown();
+#endif
     ImGui::DestroyContext();
     destroy();
     return m_game.exitStatus;

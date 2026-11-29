@@ -5,14 +5,14 @@
 #include <string>
 #include <vector>
 
-struct GLFWwindow;
+#include "rhi/surface_provider.hpp"
 
 namespace vf {
 
 // Thin wrapper owning instance/device/allocator + submission helpers.
 class Context {
 public:
-    bool init(GLFWwindow* window, bool wantValidation);
+    bool init(const SurfaceProvider& provider, bool wantValidation);
     void shutdown();
 
     VkInstance instance() const { return m_instance; }
@@ -36,7 +36,7 @@ public:
     bool immediateSubmit(std::function<void(VkCommandBuffer)>&& record) const;
 
 private:
-    bool createInstance(GLFWwindow* window, bool wantValidation);
+    bool createInstance(const SurfaceProvider& provider, bool wantValidation);
     bool pickPhysicalDevice();
     bool createDevice();
     bool createAllocator();

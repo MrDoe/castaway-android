@@ -20,6 +20,7 @@
 // Anchors are bottom-center lattice cells [0..1023]^3; alternatively pass
 // "ground":[x,z] to snap the anchor onto the terrain surface.
 #include "ai/tools.hpp"
+#include <core/paths.hpp>
 #include "ai/builders.hpp"
 #include "voxel/selector.hpp"
 #include "voxel/chunk_index.hpp"
@@ -2342,7 +2343,7 @@ struct Server {
     ToolResult listTextures()
     {
         std::ostringstream o;
-        std::string dir = std::string(VOXELFORGE_ASSET_DIR) + "/textures";
+        std::string dir = std::string(vf::assetDir()) + "/textures";
         std::error_code ec;
         std::vector<std::string> files;
         for (const auto& e : std::filesystem::directory_iterator(dir, ec)) {
@@ -2373,7 +2374,7 @@ struct Server {
     ToolResult listModels()
     {
         std::ostringstream o;
-        std::string dir = std::string(VOXELFORGE_ASSET_DIR) + "/models";
+        std::string dir = std::string(vf::assetDir()) + "/models";
         std::error_code ec;
         std::vector<std::string> files;
         for (const auto& e : std::filesystem::directory_iterator(dir, ec)) {
@@ -3423,7 +3424,7 @@ struct Server {
         std::ifstream f(path);
         if (!f) {
             // try relative to asset dir parent
-            path = std::string(VOXELFORGE_ASSET_DIR) + "/../.opencode/fur_stats.json";
+            path = std::string(vf::assetDir()) + "/../.opencode/fur_stats.json";
             f.open(path);
         }
         if (!f)

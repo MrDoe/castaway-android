@@ -11,6 +11,7 @@
 // Units are the caller's responsibility: STL from CAD is usually millimetres,
 // so pass scale=0.001 or fitMeters to size it in metres.
 #include "voxel/common.hpp"
+#include <core/paths.hpp>
 #include "voxel/mesh_voxel.hpp"
 #include <algorithm>
 #include <cctype>
@@ -249,8 +250,8 @@ inline bool readOBJ(const std::vector<uint8_t>& buf, std::vector<MeshTri>& tris,
             if (!sourceDir.empty())
                 dirs.push_back(sourceDir + "/");
             dirs.push_back("");
-            dirs.push_back(std::string(VOXELFORGE_ASSET_DIR) + "/");
-            dirs.push_back(std::string(VOXELFORGE_ASSET_DIR) + "/textures/");
+            dirs.push_back(std::string(vf::assetDir()) + "/");
+            dirs.push_back(std::string(vf::assetDir()) + "/textures/");
             for (const std::string& d : dirs) {
                 std::vector<uint8_t> mbuf;
                 if (!readFileBytes(d + name, mbuf))
@@ -435,7 +436,7 @@ inline bool resolveMeshPath(const std::string& requested, std::string& resolved,
     }
 
     namespace fs = std::filesystem;
-    const fs::path assetDir(fs::path(VOXELFORGE_ASSET_DIR));
+    const fs::path assetDir(fs::path(vf::assetDir()));
     std::vector<fs::path> candidates;
     const fs::path req(requested);
     if (req.is_absolute()) {

@@ -1,5 +1,6 @@
 // Scenery resolution - see scenery.hpp for the contract.
 #include "voxel/scenery.hpp"
+#include <core/paths.hpp>
 
 #ifndef VOXELFORGE_ASSET_DIR
 #define VOXELFORGE_ASSET_DIR "assets"
@@ -22,7 +23,7 @@ namespace fs = std::filesystem;
 
 std::string base()
 {
-    return (fs::path(std::string(VOXELFORGE_ASSET_DIR)).parent_path() / "scenery")
+    return (fs::path(std::string(vf::assetDir())).parent_path() / "scenery")
         .string();
 }
 
@@ -142,7 +143,7 @@ std::string doResolve()
     // No scenery tree at all (pre-migration checkout, or assets not baked):
     // return the legacy shared dir and let the caller's world.json existence
     // check produce its clear "run 'ninja -C build world'" message.
-    return std::string(VOXELFORGE_ASSET_DIR);
+    return std::string(vf::assetDir());
 }
 
 std::string resolved()
@@ -213,7 +214,7 @@ std::string resolveShared(const std::string& manifestDir, const std::string& fil
     if (fs::is_regular_file(inScene, ec))
         return inScene;
     const std::string shared =
-        (fs::path(std::string(VOXELFORGE_ASSET_DIR)) / file).string();
+        (fs::path(std::string(vf::assetDir())) / file).string();
     if (fs::is_regular_file(shared, ec))
         return shared;
     return inScene;

@@ -4,6 +4,7 @@
 // are preserved verbatim, so a texture swap can never unbind the atlas or drop
 // a layer).
 #include "app/app.hpp"
+#include <core/paths.hpp>
 #include "voxel/grass_cards.hpp"
 
 #include <algorithm>
@@ -193,7 +194,7 @@ bool App::rebuildGrassCardsRegion(float x0, float z0, float x1, float z1)
 void App::rescanTextureFiles()
 {
     m_texFiles.clear();
-    const std::string dir = std::string(VOXELFORGE_ASSET_DIR) + "/textures";
+    const std::string dir = std::string(vf::assetDir()) + "/textures";
     std::error_code ec;
     for (const auto& e : std::filesystem::directory_iterator(dir, ec)) {
         if (!e.is_regular_file())
@@ -244,7 +245,7 @@ void App::setTextureBinding(int mat, const std::string& file)
 void App::pollTextureFiles()
 {
     std::vector<std::string> files;
-    const std::string texDir = std::string(VOXELFORGE_ASSET_DIR) + "/textures";
+    const std::string texDir = std::string(vf::assetDir()) + "/textures";
     std::error_code ec;
     for (const auto& e : std::filesystem::directory_iterator(texDir, ec)) {
         if (!e.is_regular_file())
@@ -346,7 +347,7 @@ void App::refreshTextureThumbnails()
 void App::rescanCardFiles()
 {
     m_cardFiles.clear();
-    const std::string cardsJson = std::string(VOXELFORGE_ASSET_DIR) + "/textures/cards/cards.json";
+    const std::string cardsJson = std::string(vf::assetDir()) + "/textures/cards/cards.json";
     vf::voxel::worldfile::loadCardLibrary(cardsJson, m_cardFiles);
     // card bindings now live on the textures table; mirror them into
     // m_cardBindings for the picker's current-card lookup.
@@ -383,7 +384,7 @@ void App::refreshCardThumbnails()
     if (!m_cardThumbsDirty) return;
     destroyCardThumbnails();
     const int thumb = 64;
-    const std::string cardsDir = std::string(VOXELFORGE_ASSET_DIR) + "/textures/cards";
+    const std::string cardsDir = std::string(vf::assetDir()) + "/textures/cards";
     for (const auto& cf : m_cardFiles) {
         const std::string& name = cf.first;
         const std::string& file = cf.second;

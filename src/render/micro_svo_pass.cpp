@@ -1,5 +1,6 @@
 // micro_svo_pass.cpp - upload and draw the SEPARATE micro-voxel SVO worlds.
 #include "render/micro_svo_pass.hpp"
+#include <core/paths.hpp>
 #include "render/svo_pass.hpp"
 #include "voxel/world.hpp"
 
@@ -522,7 +523,7 @@ bool MicroSvoPass::init(const Context& ctx)
     if (vkCreatePipelineLayout(dev, &pli, nullptr, &m_layout) != VK_SUCCESS)
         return false;
 
-    auto spirv = loadSpirv(std::string(VOXELFORGE_SHADER_DIR) + "/micro_overlay.comp.spv");
+    auto spirv = loadSpirv(std::string(vf::shaderDir()) + "/micro_overlay.comp.spv");
     if (spirv.empty())
         return false;
     VkShaderModuleCreateInfo mci { VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO };
@@ -558,7 +559,7 @@ bool MicroSvoPass::init(const Context& ctx)
     // objects' gpos writes.
     {
         auto makeModule = [&](const char* file, VkShaderModule* out) {
-            auto spirv = loadSpirv(std::string(VOXELFORGE_SHADER_DIR) + "/" + file);
+            auto spirv = loadSpirv(std::string(vf::shaderDir()) + "/" + file);
             if (spirv.empty())
                 return false;
             VkShaderModuleCreateInfo smci { VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO };

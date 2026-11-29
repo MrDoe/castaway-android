@@ -1,4 +1,5 @@
 #include "render/post_pass.hpp"
+#include <core/paths.hpp>
 #include <fstream>
 #include <spdlog/spdlog.h>
 
@@ -47,7 +48,7 @@ bool PostPass::init(const Context& ctx)
     if (vkCreatePipelineLayout(dev, &pli, nullptr, &m_layout) != VK_SUCCESS)
         return false;
 
-    auto spirv = loadSpirv(std::string(VOXELFORGE_SHADER_DIR) + "/post.comp.spv");
+    auto spirv = loadSpirv(std::string(vf::shaderDir()) + "/post.comp.spv");
     if (spirv.empty())
         return false;
     VkShaderModuleCreateInfo mci { VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO };

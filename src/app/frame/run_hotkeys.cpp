@@ -43,6 +43,7 @@ namespace app {
 // because key state on a hidden window can phantom-trigger toggles. The bare
 // 1..5 render-flag keys and the Ctrl path share a latch, so Ctrl gives the edge
 // on exactly the frames the bare loop must ignore.
+#ifndef VF_MOBILE
 namespace {
 
 // Does this physical key show `want` on the CURRENT layout?
@@ -350,6 +351,10 @@ void App::handleHotkeys(bool textCaptures, bool headlessRun)
         }
     }
 }
+#else
+bool keyShowsChar(int, char) { return false; }
+void App::handleHotkeys(bool, bool) {}
+#endif
 
 } // namespace app
 } // namespace vf

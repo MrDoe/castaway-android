@@ -68,6 +68,25 @@ VkSurfaceKHR Window::createSurface(VkInstance instance) const
     return r == VK_SUCCESS ? surface : VK_NULL_HANDLE;
 }
 
+vf::SurfaceProvider Window::surfaceProvider() const
+{
+    vf::SurfaceProvider p;
+    uint32_t extCount = 0;
+    const char** exts = glfwGetRequiredInstanceExtensions(&extCount);
+    if (exts)
+        p.instanceExtensions.assign(exts, exts + extCount);
+    p.userData = m_window;
+    p.createSurface = [](VkInstance instance, void* userData) -> VkSurfaceKHR {
+        VkSurfaceKHR surface = VK_NULL_HANDLE;
+        auto* window = static_cast<GLFWwindow*>(userData);
+        VkResult r = glfwCreateWindowSurface(instance, window, nullptr, &surface);
+        if (r != VK_SUCCESS)
+            spdlog::critical("glfwCreateWindowSurface failed ({})", int(r));
+        return r == VK_SUCCESS ? surface : VK_NULL_HANDLE;
+    };
+    return p;
+}
+
 void Window::getMouseDelta(double& dx, double& dy) const
 {
     // Always report raw deltas relative to the previous query; callers decide

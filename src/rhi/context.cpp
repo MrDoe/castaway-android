@@ -1,5 +1,4 @@
 #include "rhi/context.hpp"
-#include "platform/window.hpp"
 #include <core/log.hpp>
 #include <algorithm>
 #include <cstdlib>
@@ -33,9 +32,9 @@ static bool hasLayer(const std::vector<VkLayerProperties>& layers, const char* n
     return false;
 }
 
-bool Context::init(GLFWwindow* window, bool wantValidation)
+bool Context::init(const SurfaceProvider& provider, bool wantValidation)
 {
-    if (!createInstance(window, wantValidation))
+    if (!createInstance(provider, wantValidation))
         return false;
     if (!pickPhysicalDevice())
         return false;
@@ -50,16 +49,13 @@ bool Context::init(GLFWwindow* window, bool wantValidation)
     return true;
 }
 
-bool Context::createInstance(GLFWwindow* window, bool wantValidation)
+bool Context::createInstance(const SurfaceProvider& provider, bool wantValidation)
 {
-    if (!glfwVulkanSupported()) {
-        spdlog::critical("glfwVulkanSupported() == false - no loader/ICDs?");
+    if (!provider.createSurface) {
+        spdlog::critical("no Vulkan surface provider - cannot create a swapchain");
         return false;
     }
-
-    uint32_t glfwExtCount = 0;
-    const char** glfwExts = glfwGetRequiredInstanceExtensions(&glfwExtCount);
-    std::vector<const char*> extensions(glfwExts, glfwExts + glfwExtCount);
+    std::vector<const char*> extensions = provider.instanceExtensions;
 
     uint32_t layerCount = 0;
     vkEnumerateInstanceLayerProperties(&layerCount, nullptr);
@@ -108,12 +104,11 @@ bool Context::createInstance(GLFWwindow* window, bool wantValidation)
         create(m_instance, &dbg, nullptr, &m_debugMessenger);
     }
 
-    VkSurfaceKHR surface = VK_NULL_HANDLE;
-    if (glfwCreateWindowSurface(m_instance, window, nullptr, &surface) != VK_SUCCESS) {
-        spdlog::critical("glfwCreateWindowSurface failed");
+    m_surface = provider.createSurface(m_instance, provider.userData);
+    if (m_surface == VK_NULL_HANDLE) {
+        spdlog::critical("window system failed to create a Vulkan surface");
         return false;
     }
-    m_surface = surface;
     return true;
 }
 

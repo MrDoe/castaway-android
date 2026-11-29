@@ -1377,6 +1377,11 @@ public:
     bool initGame();
     // The frame slice that replaces camera, editor input and hotkeys.
     void updateGame(float dt);
+#ifdef VF_MOBILE
+    // Android-only input adapters (game/game_touch.cpp, ui/touch_input.cpp).
+    GameKeys gameTouchKeys();
+    void feedTouchToImGui();
+#endif
     void shutdownGame();
     void drawGameHud(); // game/game_hud.cpp
     bool gameRefreshProps();

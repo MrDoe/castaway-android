@@ -399,7 +399,11 @@ void App::drawPanelEdit()
         ImGui::EndDisabled();
         ImGui::TextDisabled("%zu undo step%s", m_undo.size(),
                             m_undo.size() == 1 ? "" : "s");
+#ifdef VF_MOBILE
+        const double now = ImGui::GetTime();
+#else
         const double now = glfwGetTime();
+#endif
         const bool confirmingClear = now < m_clearConfirmUntil;
         ImGui::PushStyleColor(ImGuiCol_Button,
                               confirmingClear ? kDanger : ImVec4(0.24f, 0.08f, 0.11f, 1.0f));

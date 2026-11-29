@@ -1,8 +1,15 @@
 #pragma once
+// Every app TU includes this one header; the mobile build substitutes the
+// NativeActivity implementation without any caller knowing which WSI is used.
+#ifdef VF_MOBILE
+#include "platform/window_android.hpp"
+#else
 #define GLFW_INCLUDE_VULKAN
 #include <GLFW/glfw3.h>
 #include <glm/glm.hpp>
 #include <string>
+
+#include "rhi/surface_provider.hpp"
 
 namespace vf {
 
@@ -35,6 +42,11 @@ public:
     bool mouseCaptured() const { return m_mouseCaptured; }
 
     GLFWwindow* handle() const { return m_window; }
+    bool focused() const { return glfwGetWindowAttrib(m_window, GLFW_FOCUSED) != 0; }
+    bool iconified() const { return glfwGetWindowAttrib(m_window, GLFW_ICONIFIED) != 0; }
+
+    // Platform-neutral descriptor for Context::init(); keeps GLFW out of the RHI.
+    vf::SurfaceProvider surfaceProvider() const;
 
 private:
     static void sFramebufferResizeCb(GLFWwindow* w, int width, int height);
@@ -47,3 +59,4 @@ private:
 };
 
 } // namespace vf
+#endif // VF_MOBILE
