@@ -3,67 +3,92 @@
 #include <core/log.hpp>
 #include <android/input.h>
 #include <android/keycodes.h>
+#include <android/looper.h>
 #include <android/native_app_glue/android_native_app_glue.h>
 #include <vulkan/vulkan_android.h>
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace vf {
 
-void Window::attach(android_app* app)
+namespace {
+android_app* g_nativeApp = nullptr;
+} // namespace
+
+void Window::setNativeApp(android_app* app) { g_nativeApp = app; }
+
+void Window::pumpApp(android_app* app, int timeoutMs)
 {
-    m_app = app;
-    app->userData = this;
-    app->onAppCmd = [](android_app* a, int32_t cmd) {
+    for (;;) {
+        int events = 0;
+        android_poll_source* source = nullptr;
+        const int result = ALooper_pollOnce(timeoutMs, nullptr, &events,
+                                            reinterpret_cast<void**>(&source));
+        if (result < 0 && result != ALOOPER_POLL_CALLBACK)
+            return; // timeout, wake or error: nothing more is pending
+        if (result >= 0 && source)
+            source->process(app, source);
+        if (app->destroyRequested)
+            return;
+        timeoutMs = 0; // only the first wait blocks
+    }
+}
+
+bool Window::init(int, int, const std::string&, bool)
+{
+    if (!g_nativeApp) {
+        spdlog::critical("Android Window::init called before setNativeApp()");
+        return false;
+    }
+    m_app = g_nativeApp;
+    m_app->userData = this;
+    m_app->onAppCmd = [](android_app* a, int32_t cmd) {
         if (auto* self = static_cast<Window*>(a->userData))
             self->handleAppCommand(cmd);
     };
-    app->onInputEvent = [](android_app* a, AInputEvent* event) -> int32_t {
+    m_app->onInputEvent = [](android_app* a, AInputEvent* event) -> int32_t {
         auto* self = static_cast<Window*>(a->userData);
         return self ? self->handleInput(event) : 0;
     };
+    // Commands taken before now (while the game files were unpacked) have
+    // already updated the glue's own record of the activity.
+    m_nativeWindow = m_app->window;
+    m_resumed = m_app->activityState != APP_CMD_PAUSE &&
+                m_app->activityState != APP_CMD_STOP;
+    m_destroyed = m_app->destroyRequested != 0;
+    while (!m_destroyed && !m_nativeWindow)
+        waitEvents();
+    return !m_destroyed;
 }
 
-bool Window::init(int width, int height, const std::string&, bool)
+void Window::shutdown()
 {
-    if (!m_app) {
-        spdlog::critical("Android Window::init called before attach()");
-        return false;
+    if (m_app && m_app->userData == this) {
+        m_app->userData = nullptr;
+        m_app->onAppCmd = nullptr;
+        m_app->onInputEvent = nullptr;
     }
-    m_width = std::max(1, width);
-    m_height = std::max(1, height);
-    return true;
+    m_releaseSurface = nullptr;
+    m_nativeWindow = nullptr;
+    m_app = nullptr;
 }
-
-void Window::shutdown() { m_nativeWindow = nullptr; }
 
 void Window::pollEvents()
 {
     if (!m_app)
         return;
-    int events = 0;
-    android_poll_source* source = nullptr;
-    while (ALooper_pollAll(0, nullptr, &events, reinterpret_cast<void**>(&source)) >= 0) {
-        if (source)
-            source->process(m_app, source);
-        if (m_app->destroyRequested) {
-            m_destroyed = true;
-            return;
-        }
-    }
+    pumpApp(m_app, 0);
+    m_destroyed = m_destroyed || m_app->destroyRequested != 0;
 }
 
 void Window::waitEvents()
 {
     if (!m_app)
         return;
-    int events = 0;
-    android_poll_source* source = nullptr;
-    if (ALooper_pollAll(-1, nullptr, &events, reinterpret_cast<void**>(&source)) >= 0 && source)
-        source->process(m_app, source);
-    if (m_app->destroyRequested)
-        m_destroyed = true;
+    pumpApp(m_app, -1);
+    m_destroyed = m_destroyed || m_app->destroyRequested != 0;
 }
 
 void Window::handleAppCommand(int32_t cmd)
@@ -72,22 +97,31 @@ void Window::handleAppCommand(int32_t cmd)
     case APP_CMD_INIT_WINDOW:
         m_nativeWindow = m_app->window;
         m_resized = m_nativeWindow != nullptr;
-        m_surfaceLost = false;
         break;
     case APP_CMD_TERM_WINDOW:
         // The device and allocator survive; only the surface/swapchain die.
+        if (m_releaseSurface)
+            m_releaseSurface();
         m_nativeWindow = nullptr;
-        m_surfaceLost = true;
         break;
+    case APP_CMD_WINDOW_RESIZED:
     case APP_CMD_CONFIG_CHANGED:
     case APP_CMD_CONTENT_RECT_CHANGED:
         m_resized = true;
         break;
     case APP_CMD_PAUSE:
-        m_focused = false;
+        m_resumed = false;
+        releaseAllPointers(); // the fingers' UP events may never arrive
         break;
     case APP_CMD_RESUME:
-        m_focused = true;
+        m_resumed = true;
+        break;
+    case APP_CMD_GAINED_FOCUS:
+        m_hasFocus = true;
+        break;
+    case APP_CMD_LOST_FOCUS:
+        m_hasFocus = false;
+        releaseAllPointers();
         break;
     case APP_CMD_DESTROY:
         m_destroyed = true;
@@ -99,12 +133,10 @@ void Window::handleAppCommand(int32_t cmd)
 
 void Window::frameBufferSize(int& w, int& h) const
 {
+    w = h = 1;
     if (m_nativeWindow) {
         w = std::max(1, ANativeWindow_getWidth(m_nativeWindow));
         h = std::max(1, ANativeWindow_getHeight(m_nativeWindow));
-    } else {
-        w = m_width;
-        h = m_height;
     }
 }
 
@@ -171,38 +203,27 @@ void Window::setButton(TouchButton b, bool down)
         m_buttons &= ~bit;
 }
 
-bool Window::consumeTap(float& x, float& y, bool& down) const
+void Window::setUiTouchMode(bool on)
 {
-    x = m_tapX;
-    y = m_tapY;
-    down = m_tapDown;
-    return m_tapId != -1 || m_tapDown;
+    // Closing the menus under a held finger must not leave the mouse pressed.
+    if (!on && m_uiPointer != -1) {
+        m_uiTouches.push_back({ m_uiX, m_uiY, false });
+        m_uiPointer = -1;
+    }
+    m_uiTouch = on;
 }
 
-void Window::updateButtonZones(float x, float y, int32_t pointerId, bool down)
+std::vector<Window::UiTouch> Window::takeUiTouches()
 {
-    const float zoneTop = m_height * 0.72f;
-    if (y < zoneTop || x < m_width * 0.45f)
-        return;
-    // Five buttons in the bottom-right corner, right to left: Use, Jump,
-    // Dig, Torch, Pause.
-    const TouchButton order[5] = { TouchButton::Use, TouchButton::Jump,
-                                   TouchButton::Dig, TouchButton::Torch,
-                                   TouchButton::Pause };
-    const float slot = (m_width * 0.55f) / 5.f;
-    const int index = std::clamp(int((x - m_width * 0.45f) / slot), 0, 4);
-    setButton(order[index], down);
-    if (down) {
-        m_buttonPointer.button = true;
-        m_buttonPointer.id = pointerId;
-    } else {
-        m_buttonPointer.button = false;
-        m_buttonPointer.id = -1;
-    }
+    return std::exchange(m_uiTouches, {});
 }
 
 void Window::releasePointer(int32_t id)
 {
+    if (m_uiPointer == id) {
+        m_uiTouches.push_back({ m_uiX, m_uiY, false });
+        m_uiPointer = -1;
+    }
     if (m_stickPointer.id == id) {
         m_stick = { 0.f, 0.f };
         m_stickPointer = {};
@@ -217,13 +238,23 @@ void Window::releasePointer(int32_t id)
     }
 }
 
+void Window::releaseAllPointers()
+{
+    if (m_uiPointer != -1)
+        releasePointer(m_uiPointer);
+    m_stickPointer = m_lookPointer = m_buttonPointer = {};
+    m_stick = { 0.f, 0.f };
+    m_buttons = 0;
+}
+
 int32_t Window::handleInput(AInputEvent* event)
 {
     if (AInputEvent_getType(event) == AINPUT_EVENT_TYPE_KEY) {
-        if (AInputEvent_getKeyCode(event) == AKEYCODE_BACK) {
-            const bool down = AKeyEvent_getAction(event) == AKEY_EVENT_ACTION_DOWN;
-            setButton(TouchButton::Pause, down);
-        }
+        // Everything but Back (volume, media keys) stays with the system.
+        if (AKeyEvent_getKeyCode(event) != AKEYCODE_BACK)
+            return 0;
+        setButton(TouchButton::Pause,
+                  AKeyEvent_getAction(event) == AKEY_EVENT_ACTION_DOWN);
         return 1;
     }
     if (AInputEvent_getType(event) != AINPUT_EVENT_TYPE_MOTION)
@@ -233,26 +264,31 @@ int32_t Window::handleInput(AInputEvent* event)
     const int32_t index = (AMotionEvent_getAction(event) &
                            AMOTION_EVENT_ACTION_POINTER_INDEX_MASK) >>
                           AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT;
-    const float radius = std::max(48.f, m_width * 0.12f);
+    const glm::ivec2 screen = framebufferSize();
+    const float radius = std::max(48.f, float(screen.x) * 0.12f);
 
     if (action == AMOTION_EVENT_ACTION_DOWN ||
         action == AMOTION_EVENT_ACTION_POINTER_DOWN) {
         const int32_t id = AMotionEvent_getPointerId(event, index);
         const float x = AMotionEvent_getX(event, index);
         const float y = AMotionEvent_getY(event, index);
-        if (m_uiTouch && m_tapId == -1) {
-            m_tapId = id;
-            m_tapX = x;
-            m_tapY = y;
-            m_tapDown = true;
+        if (m_uiTouch) {
+            if (m_uiPointer == -1) {
+                m_uiPointer = id;
+                m_uiX = x;
+                m_uiY = y;
+                m_uiTouches.push_back({ x, y, true });
+            }
             return 1;
         }
-        if (x >= m_width * 0.45f && y >= m_height * 0.72f) {
-            updateButtonZones(x, y, id, true);
-        } else if (x < m_width * 0.45f && m_stickPointer.id == -1) {
-            m_stickPointer = { id, x, y, x, y, false, false };
+        const touch::Hit hit = touch::hitTest(x, y, screen.x, screen.y);
+        if (hit.zone == touch::Zone::Button) {
+            setButton(hit.button, true);
+            m_buttonPointer = { id, x, y, x, y };
+        } else if (hit.zone == touch::Zone::Stick && m_stickPointer.id == -1) {
+            m_stickPointer = { id, x, y, x, y };
         } else if (m_lookPointer.id == -1) {
-            m_lookPointer = { id, x, y, x, y, true, false };
+            m_lookPointer = { id, x, y, x, y };
         }
         return 1;
     }
@@ -263,9 +299,11 @@ int32_t Window::handleInput(AInputEvent* event)
             const int32_t id = AMotionEvent_getPointerId(event, i);
             const float x = AMotionEvent_getX(event, i);
             const float y = AMotionEvent_getY(event, i);
-            if (m_uiTouch && m_tapId == id) {
-                m_tapX = x;
-                m_tapY = y;
+            if (m_uiPointer == id) {
+                if (x != m_uiX || y != m_uiY)
+                    m_uiTouches.push_back({ x, y, true });
+                m_uiX = x;
+                m_uiY = y;
                 continue;
             }
             if (m_stickPointer.id == id) {
@@ -284,16 +322,16 @@ int32_t Window::handleInput(AInputEvent* event)
         return 1;
     }
 
+    if (action == AMOTION_EVENT_ACTION_CANCEL) {
+        releaseAllPointers();
+        return 1;
+    }
     if (action == AMOTION_EVENT_ACTION_UP ||
-        action == AMOTION_EVENT_ACTION_POINTER_UP ||
-        action == AMOTION_EVENT_ACTION_CANCEL) {
+        action == AMOTION_EVENT_ACTION_POINTER_UP) {
         const int32_t id = AMotionEvent_getPointerId(event, index);
-        if (m_uiTouch && m_tapId == id) {
-            m_tapX = AMotionEvent_getX(event, index);
-            m_tapY = AMotionEvent_getY(event, index);
-            m_tapDown = false;
-            m_tapId = -1;
-            return 1;
+        if (m_uiPointer == id) {
+            m_uiX = AMotionEvent_getX(event, index);
+            m_uiY = AMotionEvent_getY(event, index);
         }
         releasePointer(id);
         return 1;

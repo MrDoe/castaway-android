@@ -249,6 +249,24 @@ int App::run(const Args& args)
     while (!m_window.shouldClose()) {
         m_window.pollEvents();
 
+#ifdef VF_MOBILE
+        // In the background there is nothing to draw to: save, go quiet and
+        // sleep until Android says otherwise.
+        if (m_window.suspended() || !readySurface()) {
+            if (!m_suspended) {
+                m_suspended = true;
+                gameSuspend(true);
+            }
+            m_window.waitEvents();
+            last = std::chrono::steady_clock::now();
+            continue;
+        }
+        if (m_suspended) {
+            m_suspended = false;
+            gameSuspend(false);
+        }
+#endif
+
         auto now = std::chrono::steady_clock::now();
         float dt = std::chrono::duration<float>(now - last).count();
         last = now;

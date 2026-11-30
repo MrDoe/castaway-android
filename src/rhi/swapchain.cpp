@@ -1,4 +1,5 @@
 #include "rhi/swapchain.hpp"
+#include "rhi/surface_choice.hpp"
 #include <core/log.hpp>
 #include <algorithm>
 
@@ -67,7 +68,7 @@ bool Swapchain::recreate(uint32_t fallbackW, uint32_t fallbackH)
     if (wantImmediate)
         presentMode = immediate ? VK_PRESENT_MODE_IMMEDIATE_KHR
                                 : (mailbox ? VK_PRESENT_MODE_MAILBOX_KHR : presentMode);
-    else
+    else if (m_policy == PresentPolicy::PreferMailbox)
         presentMode = mailbox ? VK_PRESENT_MODE_MAILBOX_KHR : presentMode;
 
     // --- extent -----------------------------------------------------
@@ -93,8 +94,8 @@ bool Swapchain::recreate(uint32_t fallbackW, uint32_t fallbackH)
     ci.imageArrayLayers = 1;
     ci.imageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
     ci.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
-    ci.preTransform = caps.currentTransform;
-    ci.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+    ci.preTransform = choosePreTransform(caps.supportedTransforms, caps.currentTransform);
+    ci.compositeAlpha = chooseCompositeAlpha(caps.supportedCompositeAlpha);
     ci.presentMode = presentMode;
     ci.clipped = VK_TRUE;
 

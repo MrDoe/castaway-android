@@ -19,8 +19,9 @@ endif()
 
 add_compile_options(-Wall -Wextra -Wno-missing-field-initializers)
 # Native-arch tuning for the hot CPU paths (surfel bake, SVO synthesis,
-# chunk sort). Same-machine gates, so -march=native is safe.
-if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
+# chunk sort). Same-machine gates, so -march=native is safe - but not when
+# building for another machine (the Android x86_64 build for the emulator).
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64" AND NOT CMAKE_CROSSCOMPILING)
     add_compile_options(-march=native)
 endif()
 
@@ -123,8 +124,10 @@ endif()
 # ---- engine libraries -------------------------------------------------------
 if(VF_MOBILE)
     add_library(vf_platform STATIC src/platform/window_android.cpp
-                                    src/platform/android_assets.cpp)
-    target_link_libraries(vf_platform PUBLIC Vulkan::Vulkan vf_glm spdlog::spdlog)
+                                    src/platform/android_assets.cpp
+                                    src/platform/asset_pack.cpp)
+    target_link_libraries(vf_platform PUBLIC Vulkan::Vulkan vf_glm spdlog::spdlog
+                                             log android)
 else()
     add_library(vf_platform STATIC src/platform/window.cpp)
     target_link_libraries(vf_platform PUBLIC glfw Vulkan::Vulkan vf_glm spdlog::spdlog)
@@ -317,11 +320,16 @@ set(VF_SHADER_SRCS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/svo_raymarch.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/depth_of_field.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/env_map.comp)
 set(VF_SHADER_SPVS "")
+# The shaders see the platform switch too (see `discard` in the fragment ones).
+set(VF_SHADER_DEFINES "")
+if(VF_MOBILE)
+    set(VF_SHADER_DEFINES -DVF_MOBILE=1)
+endif()
 foreach(src_file ${VF_SHADER_SRCS})
     get_filename_component(name "${src_file}" NAME)
     set(out_file ${CMAKE_CURRENT_BINARY_DIR}/shaders/${name}.spv)
     add_custom_command(OUTPUT ${out_file}
-        COMMAND ${GLSLANG_VALIDATOR} -V --target-env vulkan1.3 -I${CMAKE_CURRENT_SOURCE_DIR}/shaders -o ${out_file} ${src_file}
+        COMMAND ${GLSLANG_VALIDATOR} -V --target-env vulkan1.3 ${VF_SHADER_DEFINES} -I${CMAKE_CURRENT_SOURCE_DIR}/shaders -o ${out_file} ${src_file}
         DEPENDS ${src_file} ${CMAKE_CURRENT_SOURCE_DIR}/shaders/common_base.glsl ${CMAKE_CURRENT_SOURCE_DIR}/shaders/common_svo.glsl ${CMAKE_CURRENT_SOURCE_DIR}/shaders/common_splat.glsl ${CMAKE_CURRENT_SOURCE_DIR}/shaders/common_surfel.glsl ${CMAKE_CURRENT_SOURCE_DIR}/shaders/common_irradiance.glsl ${CMAKE_CURRENT_SOURCE_DIR}/shaders/common_fur.glsl ${CMAKE_CURRENT_SOURCE_DIR}/shaders/micro_shade.glsl ${CMAKE_CURRENT_SOURCE_DIR}/shaders/micro_rig.glsl ${CMAKE_CURRENT_SOURCE_DIR}/shaders/micro_weights.glsl
         COMMENT "glslangValidator ${name}")
     list(APPEND VF_SHADER_SPVS ${out_file})
@@ -384,7 +392,8 @@ set(VF_APP_SOURCES
     src/audio/audio_engine.cpp)
 
 if(VF_MOBILE)
-    add_executable(voxelforge ${VF_APP_SOURCES}
+    # NativeActivity dlopen()s a shared library that exports android_main().
+    add_library(voxelforge SHARED ${VF_APP_SOURCES}
         src/app/android_main.cpp
         src/app/game/game_touch.cpp
         src/app/ui/touch_input.cpp)
@@ -396,22 +405,25 @@ target_compile_definitions(voxelforge PRIVATE
 target_link_libraries(voxelforge PRIVATE vf_render vf_game vf_core imgui_core
                                          vf_miniaudio)
 if(VF_MOBILE)
-    # armv9-a is the common denominator of the A720 and A520 cores; the
-    # renderer and the CPU bakes also run on the little cores.
-    target_compile_options(voxelforge PRIVATE -march=armv9-a)
+    # No -march: the NDK's arm64 baseline runs on every phone. armv9-a would
+    # let the compiler use SVE2, which several ARMv9 phone chips do not offer.
     # Play requires 16 KB page-aligned shared libraries for Android 15+.
     target_link_options(voxelforge PRIVATE -Wl,-z,max-page-size=16384)
-    find_path(VF_GLUE_ROOT android/native_app_glue/android_native_app_glue.h
-              PATHS ${CMAKE_ANDROID_NDK}/sources/android NO_DEFAULT_PATH)
-    if(VF_GLUE_ROOT)
-        add_library(vf_native_app_glue STATIC
-            ${VF_GLUE_ROOT}/android/native_app_glue/android_native_app_glue.c)
-        target_include_directories(vf_native_app_glue PUBLIC ${VF_GLUE_ROOT})
-        target_include_directories(vf_platform PRIVATE ${VF_GLUE_ROOT})
-        target_link_libraries(voxelforge PRIVATE vf_native_app_glue log android)
-    else()
-        message(FATAL_ERROR "VF_MOBILE needs the NDK android_native_app_glue sources")
+    # The NDK's glue between NativeActivity and android_main(). Its sources are
+    # included as <android/native_app_glue/...>.
+    set(VF_GLUE_ROOT ${CMAKE_ANDROID_NDK}/sources)
+    set(VF_GLUE_SRC ${VF_GLUE_ROOT}/android/native_app_glue/android_native_app_glue.c)
+    if(NOT EXISTS ${VF_GLUE_SRC})
+        message(FATAL_ERROR "VF_MOBILE needs the NDK glue source ${VF_GLUE_SRC}")
     endif()
+    add_library(vf_native_app_glue STATIC ${VF_GLUE_SRC})
+    target_include_directories(vf_native_app_glue PUBLIC ${VF_GLUE_ROOT})
+    target_link_libraries(vf_native_app_glue PUBLIC log android)
+    target_include_directories(vf_platform PRIVATE ${VF_GLUE_ROOT})
+    target_link_libraries(voxelforge PRIVATE vf_native_app_glue log android)
+    # Nothing in the code refers to the entry point Android looks up, so ask
+    # for it, or the linker leaves the glue out of the library.
+    target_link_options(voxelforge PRIVATE "SHELL:-u ANativeActivity_onCreate")
 endif()
 add_dependencies(voxelforge vf_shaders)
 add_custom_target(world DEPENDS ${VF_HEIGHTMAP_PNG} ${VF_WORLD_LAYERS})
@@ -431,6 +443,10 @@ add_executable(vf_tests tests/main.cpp tests/test_camera.cpp
                         tests/test_game_state.cpp tests/test_game_dig.cpp
                         tests/test_game_audio.cpp tests/test_game_settings.cpp
                         tests/test_game_mixer.cpp
+                        # The Android port's pure logic, testable on the desktop.
+                        tests/test_android_pack.cpp tests/test_android_touch.cpp
+                        tests/test_android_surface.cpp tests/test_android_depth.cpp
+                        src/platform/asset_pack.cpp
                         # The app's pure leaf logic, compiled in directly: before
                         # the src/app split these lived in the same translation
                         # unit as main() and could not be reached from a test.
@@ -465,6 +481,12 @@ add_test(NAME unit_worldfile_tests
 add_test(NAME unit_app_tests
     COMMAND ${Python3_EXECUTABLE} ${GROUP_GATE} unit,app
             $<TARGET_FILE:vf_tests> --source-file=*test_app_*)
+
+# The Android asset pack: what goes into the APK and what stays out.
+add_test(NAME android_pack_check
+    COMMAND ${Python3_EXECUTABLE} ${GROUP_GATE} unit
+            ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/package_android_check.py)
+set_tests_properties(android_pack_check PROPERTIES LABELS "unit" SKIP_RETURN_CODE 77)
 
 # Game mode: the pure rules (vf_tests) and the scripted headless playthrough.
 add_test(NAME unit_game_tests

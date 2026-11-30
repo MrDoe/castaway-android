@@ -332,15 +332,51 @@ void App::uploadLightSources()
     m_previewLightsHold = false;
 }
 
+#ifdef VF_MOBILE
+void App::releaseSurface()
+{
+    if (!m_ctx.device() || !m_ctx.surface())
+        return;
+    vkDeviceWaitIdle(m_ctx.device());
+    m_swapchain.destroy();
+    m_ctx.destroySurface();
+    spdlog::info("surface released");
+}
+
+bool App::readySurface()
+{
+    if (m_swapchain.handle())
+        return true;
+    if (!m_ctx.surface() && !m_ctx.createSurface(m_window.surfaceProvider()))
+        return false;
+    handleResize();
+    return m_swapchain.handle() != VK_NULL_HANDLE;
+}
+#endif // VF_MOBILE
+
 bool App::initVulkan()
 {
+    // Several of these fail without a word of their own; the log is all there is
+    // to go on when it happens on a phone.
+    const auto step = [](bool ok, const char* what) {
+        if (!ok)
+            spdlog::critical("vulkan init: {} failed", what);
+        return ok;
+    };
     if (!m_ctx.init(m_window.surfaceProvider(), true))
         return false;
+#ifdef VF_MOBILE
+    m_window.setSurfaceReleaseHandler([this] { releaseSurface(); });
+#endif
 
     glm::ivec2 fb = m_window.framebufferSize();
     // IMMEDIATE is the default: MAILBOX deadlocks after a few thousand frames
     // on NVIDIA 580 + X11 (xcb present wakeup loss) - see swapchain.cpp.
+#ifdef VF_MOBILE
+    vf::PresentPolicy policy = vf::PresentPolicy::Fifo;
+#else
     vf::PresentPolicy policy = vf::PresentPolicy::Immediate;
+#endif
     if (const char* pm = getenv("VF_PRESENT")) {
         // manual override for testing WSI paths
         if (strcmp(pm, "immediate") == 0)
@@ -372,7 +408,7 @@ bool App::initVulkan()
                          vf::voxel::GRID_N * vf::voxel::GRID_N * vf::voxel::GRID_N,
                          double(st.memoryBytes) / (1024.0 * 1024.0));
             {
-                if (!m_svoPass.init(m_ctx))
+                if (!step(m_svoPass.init(m_ctx), "SVO pass"))
                     return false;
                 const auto& g = m_layers.gpu();
                 m_svoPass.setWorld(g);
@@ -383,14 +419,15 @@ bool App::initVulkan()
             m_pushB = glm::vec4(vf::voxel::WORLD, vf::voxel::VOXEL, float(vf::voxel::GRID_N), 0);
         } else {
             // Studio mode: skip the world bake; bind neutral textures below.
-            if (!m_svoPass.init(m_ctx)) return false;
+            if (!step(m_svoPass.init(m_ctx), "SVO pass")) return false;
             m_pushB = glm::vec4(vf::voxel::WORLD, vf::voxel::VOXEL, float(vf::voxel::GRID_N), 0);
         }
     }
 
     // field-derived GPU textures (terrain heights/materials + object shadows)
     if (!m_studio.active) {
-        if (!uploadTerrainTexture() || !uploadObjVolTexture())
+        if (!step(uploadTerrainTexture(), "terrain texture upload") ||
+            !step(uploadObjVolTexture(), "object volume upload"))
             return false;
     } else {
         // Studio: create 1x1 neutral textures so the micro pass has valid views.
@@ -430,11 +467,11 @@ bool App::initVulkan()
         m_microSvoPass.setObjVolumeView(m_objVolImg.view);
     }
 
-    if (!m_taaPass.init(m_ctx))
+    if (!step(m_taaPass.init(m_ctx), "TAA pass"))
         return false;
-    if (!m_postPass.init(m_ctx))
+    if (!step(m_postPass.init(m_ctx), "post pass"))
         return false;
-    if (!m_splatPass.init(m_ctx))
+    if (!step(m_splatPass.init(m_ctx), "splat pass"))
         return false;
     // Coverage-aware transparent edges, opt-in: one extra full geometry pass
     // counting overlapping disks in the stencil byte so the opaque base seal
@@ -451,7 +488,7 @@ bool App::initVulkan()
     // SVO worlds. Initialised here so its descriptor set exists before any
     // setter writes to it (the same ordering trap that makes a silently unbound
     // lamp read as "the manifest entry does nothing").
-    if (!m_microSvoPass.init(m_ctx))
+    if (!step(m_microSvoPass.init(m_ctx), "micro-object pass"))
         return false;
     m_microSvoPass.updateDescriptors(m_hdr, m_gpos, m_gnorm);
     m_microSvoPass.setHeightmapView(m_heightImg.view);
@@ -460,7 +497,7 @@ bool App::initVulkan()
     // It follows the micro overlay and composites into the same HDR image, so
     // it has to be initialised before the micro objects are loaded (the
     // cards are uploaded to it).
-    if (!m_furPass.init(m_ctx))
+    if (!step(m_furPass.init(m_ctx), "fur pass"))
         return false;
     m_furPass.updateDescriptors(m_hdr, m_gpos);
     m_furPass.setHeightmapView(m_heightImg.view);
@@ -471,20 +508,20 @@ bool App::initVulkan()
     loadMicroObjects();
 
     // photorealism passes
-    if (!m_ssrPass.init(m_ctx)) return false;
-    if (!m_ssaoPass.init(m_ctx)) return false;
-    if (!m_volFogPass.init(m_ctx)) return false;
-    if (!m_motionBlurPass.init(m_ctx)) return false;
-    if (!m_dofPass.init(m_ctx)) return false;
-    if (!m_expoPass.init(m_ctx)) return false;
-    if (!m_oitPass.init(m_ctx)) return false;
+    if (!step(m_ssrPass.init(m_ctx), "SSR pass")) return false;
+    if (!step(m_ssaoPass.init(m_ctx), "SSAO pass")) return false;
+    if (!step(m_volFogPass.init(m_ctx), "fog pass")) return false;
+    if (!step(m_motionBlurPass.init(m_ctx), "motion blur pass")) return false;
+    if (!step(m_dofPass.init(m_ctx), "depth of field pass")) return false;
+    if (!step(m_expoPass.init(m_ctx), "exposure pass")) return false;
+    if (!step(m_oitPass.init(m_ctx), "transparency pass")) return false;
     m_expoPass.updateDescriptors(m_hdr.view);
     // post.comp reads the meter's SSBO at binding 4. Set it after BOTH passes
     // exist: writing a descriptor of a set that has not been created yet is a
     // silent no-op, and a meter whose value never reaches the shader looks
     // exactly like a flag that does nothing.
     m_postPass.setExposureBuffer(m_expoPass.exposureBuffer());
-    if (!m_envPass.init(m_ctx)) return false;
+    if (!step(m_envPass.init(m_ctx), "environment pass")) return false;
 
     // optional PNG texture atlas (world.json "textures" table; a missing
     // table is not an error - the palette path stays bit-exact). Both
@@ -534,8 +571,9 @@ bool App::initVulkan()
     }
 
     const float scale = offscreenScale();
-    if (!createOffscreen(uint32_t(m_swapchain.extent().width * scale),
-                         uint32_t(m_swapchain.extent().height * scale)))
+    if (!step(createOffscreen(uint32_t(m_swapchain.extent().width * scale),
+                              uint32_t(m_swapchain.extent().height * scale)),
+              "offscreen targets"))
         return false;
 
     // Hard-edge fit and crease bridges are baked into the stream. Read launch
@@ -563,7 +601,7 @@ bool App::initVulkan()
                      m_args.mode);
     // createOffscreen() ran before the mode was parsed, so a startup --mode
     // 3dgs is the one path where the lazy targets must be created explicitly.
-    if (m_renderMode == RenderMode::Dgs && !ensureOitTargets())
+    if (m_renderMode == RenderMode::Dgs && !step(ensureOitTargets(), "OIT targets"))
         return false;
     // A headless --mode svo run never rasterizes surfels, so the ~2 s bake is
     // skipped (interactive SVO still builds them: the F flip to splats needs

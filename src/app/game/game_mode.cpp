@@ -1092,6 +1092,23 @@ void App::updateGame(float dt)
     gameUpdateTorch();
 }
 
+#ifdef VF_MOBILE
+void App::gameSuspend(bool suspend)
+{
+    GameRuntime& g = m_game;
+    if (!g.active)
+        return;
+    if (suspend) {
+        // Android may end the process in the background without a further word.
+        if (g.screen == GameScreen::Playing)
+            g.screen = GameScreen::Paused;
+        gameSave();
+        m_overlayWriter.flush();
+    }
+    g.audio.setSuspended(suspend);
+}
+#endif // VF_MOBILE
+
 void App::shutdownGame()
 {
     GameRuntime& g = m_game;

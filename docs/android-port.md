@@ -4,78 +4,83 @@ Branch `feature/android-port`. This is the game-only port of Castaway to
 Android (Snapdragon 7s Gen 4 / 8 GB target); the world editor is excluded.
 The full plan lives in `/home/christoph/.opencode/plan/android-castaway-port.md`.
 
-## What is implemented here
+**Status (2026-11-30):** the APK builds, passes static checks, and runs on the
+Android 14 x86_64 emulator (host AMD GPU): title screen, play, stick and look
+drags, Back to pause, Home and return, quit, relaunch. **It has never run on a
+phone or on an Adreno GPU.**
 
-**Platform seams (desktop-verifiable):**
-- `src/rhi/surface_provider.hpp`: `SurfaceProvider` carries WSI instance
-  extensions + a surface-creation callback. `Context::init()` no longer
-  includes or calls GLFW; both backends supply their own provider.
-- `src/platform/window.{hpp,cpp}`: `Window::surfaceProvider()`, `focused()`,
-  `iconified()`. Game mode's direct `glfwGetWindowAttrib` calls now go through
-  the window abstraction.
-- `src/core/paths.hpp`: `vf::shaderDir()` / `vf::assetDir()` check the
-  environment before the compiled-in defaults. All shader-path and asset-path
-  call sites in `src/render`, `src/app`, `src/voxel`, `src/ai` use them.
-  With the variables unset, desktop behaviour is unchanged.
-- `VF_GAME_ONLY` fences in `frame/run.cpp`, `ui/sidebar.cpp`, `run_input.cpp`,
-  `run_hotkeys.cpp`, `camera.cpp` and the GLFW-facing TUs exclude the studio,
-  brush/preview, hotkeys and sidebar from a game-only build.
-- `VF_RENDER_SCALE` (0.25..1) scales the offscreen targets; the existing
-  swapchain blit upscales while ImGui stays at full panel resolution.
-  `VF_GAME_PRESET=low|medium|high` sets the fresh-save defaults. Both default
-  to unset/no-op on desktop; `android_main` sets 0.5 and low.
+## Building and installing
 
-**Android scaffolding (needs an NDK + device to verify):**
-- `src/platform/window_android.{hpp,cpp}`: NativeActivity window implementing
-  the `Window` contract — app commands, `vkCreateAndroidSurfaceKHR`, split
-  touch zones (left-half stick, right-half look, five virtual buttons, Back
-  = pause) and a menu mode that forwards one finger to ImGui.
-- `src/app/game/game_touch.cpp`, `src/app/ui/touch_input.cpp`: map touch state
-  onto the unchanged `GameKeys` struct and the menu input path.
-- `src/app/android_main.cpp`: entry point; extracts the APK asset pack, sets
-  `VF_SCENERY` / `VF_SAVE_DIR` / `VOXELFORGE_*_DIR` before App construction,
-  pins `args.game = true`.
-- `src/platform/android_assets.cpp`: one-time `assets/pack/` extraction into
-  app-private storage (game saves must be writable).
-- `tools/package_android.py`: builds the curated pack (scenery, SPIR-V, only
-  referenced textures + models).
-- `CMakeLists.txt`: `VF_MOBILE=ON` switches platform sources, ImGui backend,
-  app entry point, armv9-a codegen and 16 KB page alignment.
+Needs the Android SDK (build-tools, `platforms/android-36`), NDK r28
+(`sdkmanager --install 'ndk;28.2.13676358'`), a JDK and `glslangValidator`.
+No Gradle.
 
-## Building
-
-Desktop (unchanged):
 ```sh
-cmake -S . -B build -G Ninja
-ninja -C build
-ninja -C build test-game
+python3 tools/build_apk.py                  # arm64-v8a, for phones
+python3 tools/build_apk.py --abi x86_64     # for the emulator
+adb install -r build-android/castaway-arm64-v8a.apk
+adb logcat -s voxelforge                    # the engine's log
 ```
 
-Android (requires NDK r27+, not installed in this environment):
-```sh
-python3 tools/package_android.py
-# copy <out>/pack into the Android project's src/main/assets/
-cmake -S . -B build-android -G Ninja \
-  -DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK/build/cmake/android.toolchain.cmake \
-  -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-35 \
-  -DVF_MOBILE=ON
-ninja -C build-android
-```
-A Gradle wrapper is still needed to turn the native library into an APK.
+- Minimum API is 33: the NDK's `libvulkan.so` exports the Vulkan 1.3 calls the
+  renderer uses from there on.
+- The APK is signed with `~/.android/debug.keystore`. For a release set
+  `VF_KEYSTORE`, `VF_KEY_ALIAS` and `VF_KEYSTORE_PASS`. Keep the key, and raise
+  `--version-code` for every update handed out.
+- Each run leaves a `build-android/stage-*` folder (about 450 MB); delete old
+  ones by hand.
+- On a laptop with two GPUs the emulator may crash with `-gpu host`; pointing
+  `VK_DRIVER_FILES` at one driver for the emulator process avoids it.
 
-## Known gaps (deliberate, in plan order)
+Tests: `tests/test_android_*.cpp` (in `vf_tests`) and
+`tests/package_android_check.py` (both in `ninja -C build test-unit`).
 
-1. **Lifecycle is not yet frame-driven.** `android_main` calls `App::run()`
-   as one blocking loop. Surface loss (`APP_CMD_TERM_WINDOW`) is tracked by
-   `Window::surfaceLost()` but `App` does not consume it yet. The next step is
-   the `run()` → `init()` / `step(dt)` / `shutdown()` split so the activity can
-   drive single frames and pause/resume cleanly.
-2. **No device validation.** No NDK is installed in this environment, so the
-   Android-only translation units are unverified by a compiler. The day-one
-   probe is Vulkan 1.3 on the Adreno 810 driver (`vkEnumerateInstanceVersion`).
-3. **Load-time cache** (mandatory on this SoC) and **adaptive resolution**
-   are still planned (§6 of the plan). Fixed render scale is implemented.
-4. **ImGui touch fonts**: build the atlas at 2× for the phone's DPR.
-5. The game-only build still compiles the editor translation units; they are
-   unreachable at runtime but can be removed from the CMake source list once
-   the frame-loop split is done.
+## How it fits together
+
+- `src/app/android_main.cpp`: unpacks the game files, sets the `VF_*`
+  environment (Low preset, render scale 0.5, occlusion culling off, kept
+  pipeline cache), runs `App`, then finishes the activity and ends the process.
+- `src/platform/asset_pack.*` + `android_assets.cpp`: copy `assets/pack/` into
+  app storage using `files.txt`; redone when the content hash in `version.txt`
+  changes. Saves are never listed, so updates keep them.
+- `src/platform/window_android.*`: NativeActivity events, surface lifecycle and
+  touch (`touch_zones.hpp`: left stick, right look, five buttons bottom right,
+  Back = pause).
+- Backgrounding: the surface and swapchain are released inside
+  `APP_CMD_TERM_WINDOW`; the run loop pauses the game, saves, stops audio and
+  sleeps until a surface returns.
+- `src/app/ui/touch_input.cpp` stands in for ImGui's platform backend.
+- `VF_MOBILE` also reaches the shaders: three fragment shaders turn `discard`
+  into `demote`, because they sample textures with screen-space derivatives.
+
+## Renderer portability
+
+NVIDIA tolerates all of these; other drivers did not. Keep them in mind when
+adding a pass:
+
+- Descriptor pool sizes must cover every binding of the set layout.
+- A binding number must mean one thing to every shader that uses the set (the
+  splat set reserves 11/12 for the environment textures).
+- Request every device feature in use (`Context::createDevice`).
+- Depth is D24S8 where offered, else D32S8 (`rhi/depth_format.hpp`).
+- No 64-bit floats in shaders (Adreno has none).
+
+## Known gaps
+
+1. **Nothing handles events while the world loads** (about 20 s on the emulator,
+   expected longer on the phone). Backgrounding or touching the screen then can
+   raise "app isn't responding". Needs the `run()` → init/step/shutdown split.
+2. **Unproven on Adreno.** Watch the log at start: the world is one 248 MiB
+   storage binding (an error is logged if the GPU's limit is lower), the
+   exposure pass pushes 160 B of constants (Vulkan guarantees only 128), and
+   missing device features are logged.
+3. **Occlusion culling is off on Android** because on AMD it culls the whole
+   world, on desktop too. Suspected cause: `splat_pass.cpp` updates the Hi-Z
+   descriptor set while recording and never moves the write target past mip 0.
+4. **Distant surfaces are darker on AMD** than on NVIDIA; cause not found.
+5. The touch buttons are not drawn, and the HUD still names keyboard keys.
+6. Menu text is small on a phone screen (build the ImGui atlas at 2×).
+7. Not immersive: the camera cutout and the gesture bar stay.
+8. Frames follow the display (FIFO), with no 30 fps cap for heat; the
+   load-time cache and adaptive resolution (§6 of the plan) are not done.
+9. The editor's translation units are still compiled into the game build.

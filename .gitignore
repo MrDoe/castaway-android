@@ -1,5 +1,7 @@
 build/
 build-*/
+*.apk
+*.apk.idsig
 .cache/
 compile_commands.json
 imgui.ini

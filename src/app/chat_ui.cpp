@@ -185,7 +185,9 @@ bool isFreeModel(const OpenCodeModel& m)
 std::string fileSignature(const fs::path& p)
 {
     std::error_code ec;
-    return std::to_string(fs::last_write_time(p, ec).time_since_epoch().count()) +
+    // the cast: libc++ counts file times in 128 bits, which to_string lacks
+    return std::to_string(static_cast<long long>(
+               fs::last_write_time(p, ec).time_since_epoch().count())) +
            ":" + std::to_string(fs::file_size(p, ec));
 }
 

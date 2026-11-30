@@ -105,6 +105,17 @@ void AudioEngine::shutdown()
     m_impl->open = false;
 }
 
+void AudioEngine::setSuspended(bool suspended)
+{
+    if (!m_impl->open)
+        return;
+    const ma_result r = suspended ? ma_device_stop(&m_impl->device)
+                                  : ma_device_start(&m_impl->device);
+    if (r != MA_SUCCESS)
+        spdlog::warn("audio: cannot {} the output device",
+                     suspended ? "stop" : "restart");
+}
+
 AudioEngine::Locked AudioEngine::mixer() { return { m_impl->mtx, m_impl->mixer }; }
 
 void AudioEngine::update(float seconds)

@@ -548,8 +548,15 @@ int App::recordInteractiveFrame(FrameSync& fr, const FrameInputs& fx)
     VkResult pres = vkQueuePresentKHR(m_ctx.graphicsQueue(), &pi);
     reportFrameResult(pres, "present", m_frameIdx);
     forceFrameResults(m_frameIdx);
+#ifdef VF_MOBILE
+    // On a rotated panel an unrotated swapchain is "suboptimal" for ever; real
+    // size changes arrive as activity commands.
+    if (pres == VK_ERROR_OUT_OF_DATE_KHR)
+        handleResize();
+#else
     if (pres == VK_ERROR_OUT_OF_DATE_KHR || pres == VK_SUBOPTIMAL_KHR)
         handleResize();
+#endif
 
     ++m_frameIdx;
     if (fx.hudShotFrame && m_frameIdx >= fx.hudShotFrame) {

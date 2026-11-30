@@ -4,7 +4,8 @@
 
 namespace vf {
 
-enum class PresentPolicy { PreferMailbox, Immediate };
+// Fifo waits for the display, which is what a phone wants (heat, battery).
+enum class PresentPolicy { PreferMailbox, Immediate, Fifo };
 
 class Swapchain {
 public:

@@ -1,5 +1,6 @@
 #include "render/splat_pass.hpp"
 #include <core/paths.hpp>
+#include "rhi/depth_format.hpp"
 #include "voxel/chunk_index.hpp"
 #include "voxel/surfelize.hpp"
 #include <core/log.hpp>
@@ -62,7 +63,18 @@ bool SplatPass::init(const Context& ctx)
     m_ctx = &ctx;
     VkDevice dev = ctx.device();
 
-    VkDescriptorSetLayoutBinding b[19] = {};
+    // before any pipeline or image is built on it
+    m_depthFormat = chooseDepthStencilFormat([&ctx](VkFormat f) {
+        VkFormatProperties p {};
+        vkGetPhysicalDeviceFormatProperties(ctx.physicalDevice(), f, &p);
+        return p.optimalTilingFeatures;
+    });
+    if (m_depthFormat == VK_FORMAT_UNDEFINED) {
+        spdlog::critical("splat: no depth/stencil format this GPU can draw and sample");
+        return false;
+    }
+
+    VkDescriptorSetLayoutBinding b[20] = {};
     b[0] = { 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1,
              VK_SHADER_STAGE_VERTEX_BIT, nullptr };
     b[1] = { 1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1,
@@ -87,10 +99,11 @@ bool SplatPass::init(const Context& ctx)
              VK_SHADER_STAGE_COMPUTE_BIT, nullptr }; // uHizRead (Hi-Z build)
     b[10] = { 10, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1,
               VK_SHADER_STAGE_COMPUTE_BIT, nullptr }; // uHizSampled (cull)
-    b[11] = { 11, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1,
-              VK_SHADER_STAGE_COMPUTE_BIT, nullptr }; // OcclParams
+    // 11/12: the environment map and BRDF table of common_base.glsl
+    b[11] = { 11, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1,
+              VK_SHADER_STAGE_FRAGMENT_BIT, nullptr };
     b[12] = { 12, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1,
-              VK_SHADER_STAGE_COMPUTE_BIT, nullptr }; // uDepth (Hi-Z mip0)
+              VK_SHADER_STAGE_FRAGMENT_BIT, nullptr };
     b[13] = { 13, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1,
              VK_SHADER_STAGE_FRAGMENT_BIT, nullptr }; // brush hover preview
     // texture atlas (sampler) + material table (UBO); always bound so the
@@ -118,8 +131,10 @@ bool SplatPass::init(const Context& ctx)
               VkShaderStageFlags(VK_SHADER_STAGE_FRAGMENT_BIT |
                                  VK_SHADER_STAGE_COMPUTE_BIT),
               nullptr };
+    b[19] = { 15, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1,
+              VK_SHADER_STAGE_COMPUTE_BIT, nullptr }; // OcclParams
     VkDescriptorSetLayoutCreateInfo li { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
-    li.bindingCount = 19;
+    li.bindingCount = 20;
     li.pBindings = b;
     if (vkCreateDescriptorSetLayout(dev, &li, nullptr, &m_setLayout) != VK_SUCCESS)
         return false;
@@ -142,9 +157,10 @@ bool SplatPass::init(const Context& ctx)
     VkDescriptorPoolSize sizes[4] = { { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 5 },
                                           { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 4 },
                                           { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 7 },
-                                          // 10 (Hi-Z sampled) + 12 (depth) +
-                                          // 22 (atlas) + 26 (irradiance volume)
-                                          { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 4 } };
+                                          // 10 (Hi-Z sampled) + 11/12
+                                          // (environment) + 22 (atlas) +
+                                          // 26 (irradiance volume)
+                                          { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 5 } };
     VkDescriptorPoolCreateInfo pi { VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO };
     pi.maxSets = 1;
     pi.poolSizeCount = 4;
@@ -207,9 +223,14 @@ bool SplatPass::init(const Context& ctx)
         memcpy(m_occlBuf.mapped, oc, sizeof(oc));
     }
     VkDescriptorBufferInfo ocInfo { m_occlBuf.buf, 0, VK_WHOLE_SIZE };
-    VkWriteDescriptorSet woc { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, m_set, 11, 0, 1,
+    VkWriteDescriptorSet woc { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, m_set, 15, 0, 1,
                               VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, nullptr, &ocInfo, nullptr };
     vkUpdateDescriptorSets(dev, 1, &woc, 0, nullptr);
+    // No image based lighting is fed yet. Black images make the shaders' terms
+    // add nothing on every GPU; left unbound they read as noise on some.
+    if (!createBlackEnv(ctx))
+        return false;
+    bindBlackEnv(m_set);
     // per-frame indirect draw command buffers (one vkCmdDraw per visible
     // chunk would be ~12k API calls/frame; indirect collapses each opaque
     // pass to a single call)
@@ -427,12 +448,6 @@ bool SplatPass::initTileResources(const Context& ctx)
         return false;
     memset(m_tileTotal.mapped, 0, 3 * 5 * sizeof(uint32_t));
 
-    // parity images: the forward path leaves IBL bindings 11/12 unbound
-    // (reads return zero on this driver); the tile set gets explicit black
-    // images so the tile math matches bit-for-bit
-    if (!createBlackEnv(ctx))
-        return false;
-
     // static bindings (per-reload images + per-frame slots are rebound later;
     // the counts matrix (binding 5) is created on demand in recreateDepth)
     auto bufInfo = [&](Buffer& b) {
@@ -456,24 +471,7 @@ bool SplatPass::initTileResources(const Context& ctx)
         w[k].pBufferInfo = &bi[k];
     }
     vkUpdateDescriptorSets(dev, 8, w, 0, nullptr);
-    VkDescriptorImageInfo cube { m_blackSampler, m_blackCube.view,
-                                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
-    VkDescriptorImageInfo lut { m_blackSampler, m_blackLut.view,
-                                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
-    VkWriteDescriptorSet wi[2] = {};
-    wi[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    wi[0].dstSet = m_tileSet;
-    wi[0].dstBinding = 11;
-    wi[0].descriptorCount = 1;
-    wi[0].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    wi[0].pImageInfo = &cube;
-    wi[1].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    wi[1].dstSet = m_tileSet;
-    wi[1].dstBinding = 12;
-    wi[1].descriptorCount = 1;
-    wi[1].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    wi[1].pImageInfo = &lut;
-    vkUpdateDescriptorSets(dev, 2, wi, 0, nullptr);
+    bindBlackEnv(m_tileSet);
 
     m_tileReady = true;
     return true;
@@ -556,10 +554,12 @@ bool SplatPass::createPipelines(VkFormat hdrFormat)
                         VkFormat depthFmt, VkPipeline* out,
                         bool stencilCount = false, bool stencilSeal = false,
                         bool colourOnly = false) {
-        VkSpecializationMapEntry entries[2] = { { 0, 0, sizeof(int32_t) },
-                                                { 1, sizeof(int32_t), sizeof(int32_t) } };
-        int32_t specData[2] = { skyMode, passMode };
-        VkSpecializationInfo spec { 2, entries, sizeof(specData), &specData };
+        VkSpecializationMapEntry entries[3] = { { 0, 0, sizeof(int32_t) },
+                                                { 1, sizeof(int32_t), sizeof(int32_t) },
+                                                { 2, 2 * sizeof(int32_t), sizeof(int32_t) } };
+        // splat.vert: where the band passes' depth offset is applied
+        int32_t specData[3] = { skyMode, passMode, floatDepth() ? 1 : 0 };
+        VkSpecializationInfo spec { 3, entries, sizeof(specData), &specData };
         VkPipelineShaderStageCreateInfo st[2] = { stages[0], stages[1] };
         st[0].pSpecializationInfo = &spec;
         st[1].pSpecializationInfo = &spec;
@@ -660,7 +660,7 @@ bool SplatPass::createPipelines(VkFormat hdrFormat)
                VK_SUCCESS;
     };
 
-    const VkFormat kDepthFmt = VK_FORMAT_D24_UNORM_S8_UINT;
+    const VkFormat kDepthFmt = m_depthFormat;
     bool ok =
         makePipe(1, 0, false, false, VK_COMPARE_OP_LESS, false,
                  false, true, VK_FORMAT_UNDEFINED, &m_skyPipe) &&
@@ -1026,6 +1026,15 @@ void SplatPass::setSurfels(const void* data, size_t bytes, size_t count,
     if (!staging.buf || !src)
         return;
     memcpy(staging.mapped, src, up);
+    // the whole world is one storage binding; some phone GPUs cap those low
+    VkPhysicalDeviceProperties props;
+    vkGetPhysicalDeviceProperties(m_ctx->physicalDevice(), &props);
+    if (up > props.limits.maxStorageBufferRange)
+        spdlog::error("splat: the {} MiB surfel buffer exceeds this GPU's {} MiB "
+                      "storage binding limit", up >> 20,
+                      props.limits.maxStorageBufferRange >> 20);
+    else
+        spdlog::info("splat: surfel buffer {} MiB", up >> 20);
     VkBufferCreateInfo bi { VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO };
     bi.size = up;
     bi.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
@@ -1091,7 +1100,7 @@ void SplatPass::setSurfels(const void* data, size_t bytes, size_t count,
                  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, nullptr, &cmdInfo, nullptr };
     wcc[2] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, m_set, 7, 0, 1,
                  VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, nullptr, &plInfo, nullptr };
-    wcc[3] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, m_set, 11, 0, 1,
+    wcc[3] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, m_set, 15, 0, 1,
                  VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, nullptr, &ocInfo, nullptr };
     vkUpdateDescriptorSets(m_ctx->device(), 4, wcc, 0, nullptr);
 }
@@ -1331,6 +1340,19 @@ bool SplatPass::createCullPipeline()
 // Parity images for the tile set's IBL bindings (11/12): the forward
 // graphics pipelines never bind them (reads return zero on this driver),
 // so the tile path gets explicit black images to match bit-for-bit.
+void SplatPass::bindBlackEnv(VkDescriptorSet set) const
+{
+    const VkDescriptorImageInfo images[2] = {
+        { m_blackSampler, m_blackCube.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL },
+        { m_blackSampler, m_blackLut.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL }
+    };
+    VkWriteDescriptorSet w[2] = {};
+    for (uint32_t i = 0; i < 2; ++i)
+        w[i] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, set, 11 + i, 0, 1,
+                 VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &images[i], nullptr, nullptr };
+    vkUpdateDescriptorSets(m_ctx->device(), 2, w, 0, nullptr);
+}
+
 bool SplatPass::createBlackEnv(const Context& ctx)
 {
     VkDevice dev = ctx.device();
@@ -1565,8 +1587,10 @@ void SplatPass::recordTile(VkCommandBuffer cmd, const RaymarchPush& push,
 
 bool SplatPass::createDepthResources(uint32_t w, uint32_t h)
 {
-    // Hi-Z pyramid (R32F, all mips)
-    uint32_t nm = 1; { uint32_t pw=w,ph=h; while(pw>1||ph>1){pw=(pw+1)/2;ph=(ph+1)/2;++nm;} }
+    // Hi-Z pyramid (R32F), with as many mips as Vulkan allows for the size
+    uint32_t nm = 1;
+    for (uint32_t side = std::max(w, h); side > 1; side >>= 1)
+        ++nm;
     destroyImage3D(*m_ctx, m_hiz);
     for (int i = 0; i < nm && i < kMaxHiZMips; ++i)
         m_hizViews[i] = VK_NULL_HANDLE;
@@ -1618,6 +1642,15 @@ bool SplatPass::createDepthResources(uint32_t w, uint32_t h)
     sci.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     sci.maxLod = float(nm);
     if (vkCreateSampler(m_ctx->device(), &sci, nullptr, &m_hizSampler) != VK_SUCCESS)
+        return false;
+    // A view for sampling may name the depth OR the stencil aspect, never both
+    // like the attachment's view.
+    VkImageViewCreateInfo dvi { VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO };
+    dvi.image = m_depth.img;
+    dvi.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    dvi.format = m_depthFormat;
+    dvi.subresourceRange = { VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1 };
+    if (vkCreateImageView(m_ctx->device(), &dvi, nullptr, &m_depthSampleView) != VK_SUCCESS)
         return false;
     // depth sampler for the Hi-Z mip0 source
     if (m_depthSampler) {
@@ -1674,7 +1707,7 @@ bool SplatPass::createDepthResources(uint32_t w, uint32_t h)
         if (vkAllocateDescriptorSets(dev, &hai, &m_hizSet) != VK_SUCCESS)
             return false;
         // initial descriptor write: binding 0 = depth sampler, binding 8 = mip0 storage
-        VkDescriptorImageInfo hDepthDi { m_depthSampler, m_depth.view,
+        VkDescriptorImageInfo hDepthDi { m_depthSampler, m_depthSampleView,
                                           VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
         VkDescriptorImageInfo hMip0Di { VkSampler(), m_hizViews[0], VK_IMAGE_LAYOUT_GENERAL };
         VkWriteDescriptorSet hw[2] = {};
@@ -1727,11 +1760,14 @@ bool SplatPass::createDepthResources(uint32_t w, uint32_t h)
 
 bool SplatPass::recreateDepth(uint32_t w, uint32_t h)
 {
+    if (m_depthSampleView)
+        vkDestroyImageView(m_ctx->device(), m_depthSampleView, nullptr);
+    m_depthSampleView = VK_NULL_HANDLE;
     destroyImage3D(*m_ctx, m_depth);
-    // D24+S8: depth for plane ordering, stencil to tell interior rims
+    // Depth+stencil: depth for plane ordering, stencil to tell interior rims
     // (lighten-only blend) apart from silhouette rims (alpha blend)
     // NOTE: also VK_IMAGE_USAGE_SAMPLED_BIT for the Hi-Z mip0 source
-    m_depth = makeImage2D(*m_ctx, w, h, VK_FORMAT_D24_UNORM_S8_UINT,
+    m_depth = makeImage2D(*m_ctx, w, h, m_depthFormat,
                           VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
                               VK_IMAGE_USAGE_SAMPLED_BIT,
                           VkImageAspectFlags(VK_IMAGE_ASPECT_DEPTH_BIT |
@@ -2585,6 +2621,7 @@ void SplatPass::record(VkCommandBuffer cmd, const RaymarchPush& push, VkExtent2D
         if (wdst && m_cpuWaterDraws.size() <= kMaxChunkDraws)
             memcpy(wdst, m_cpuWaterDraws.data(), m_cpuWaterDraws.size() * stride);
     }
+    const float bandBias = floatDepth() ? 0.0f : -depthTol * float(1 << 23);
     if (nDraws > 0) {
         drawOpaque(m_coverage ? m_opaqueBaseCovPipe : m_opaqueBasePipe, 0);
         // Front-surface depth band: pull the band fragments toward the camera
@@ -2592,8 +2629,10 @@ void SplatPass::record(VkCommandBuffer cmd, const RaymarchPush& push, VkExtent2D
         // longer writes gl_FragDepth, so early-Z rejects everything farther
         // behind than the tolerance BEFORE shading. Window depth is
         // 0.5*(ndc+1), so the ndc-space tolerance maps to tol/2 buffer
-        // units; D24_UNORM's r = 2^-24 -> constant = -tol * 2^23.
-        vkCmdSetDepthBias(cmd, -depthTol * float(1 << 23), 0.0f, 0.0f);
+        // units; D24_UNORM's r = 2^-24 -> constant = -tol * 2^23. A float
+        // depth buffer's r shrinks with the depth value, so there the vertex
+        // shader applies the same offset and the rasterizer adds none.
+        vkCmdSetDepthBias(cmd, bandBias, 0.0f, 0.0f);
         drawOpaque(m_opaquePipe, 0);
     }
     // water surfels: blended over, depth-tested, no depth write.
@@ -2610,7 +2649,7 @@ void SplatPass::record(VkCommandBuffer cmd, const RaymarchPush& push, VkExtent2D
     }
     // lone-disk rims last, over whatever lies behind them (same band bias)
     if (nDraws > 0 && m_softRims > 0.0f) {
-        vkCmdSetDepthBias(cmd, -depthTol * float(1 << 23), 0.0f, 0.0f);
+        vkCmdSetDepthBias(cmd, bandBias, 0.0f, 0.0f);
         drawOpaque(m_rimPipe, 0);
     }
     m_cmdSlot = (m_cmdSlot + 1) % 3;
@@ -2711,6 +2750,9 @@ void SplatPass::destroy()
     for (auto& c : m_waterCmds)
         if (c.buf)
             destroyBuffer(*m_ctx, c);
+    if (m_depthSampleView)
+        vkDestroyImageView(m_ctx->device(), m_depthSampleView, nullptr);
+    m_depthSampleView = VK_NULL_HANDLE;
     destroyImage3D(*m_ctx, m_depth);
     if (m_pool)
         vkDestroyDescriptorPool(dev, m_pool, nullptr);

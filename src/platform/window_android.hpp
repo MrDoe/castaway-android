@@ -4,8 +4,12 @@
 // VF_MOBILE is defined. Nothing outside this pair knows which WSI is in use.
 #include <android/native_window.h>
 #include <glm/glm.hpp>
-#include <string>
 
+#include <functional>
+#include <string>
+#include <vector>
+
+#include "platform/touch_zones.hpp"
 #include "rhi/surface_provider.hpp"
 
 struct android_app;
@@ -13,19 +17,23 @@ struct AInputEvent;
 
 namespace vf {
 
-// Touch buttons are exposed through the same keyPressed()/mouseDown() shape
-// the game's input code already uses, so gamePollKeys() needs no Android
-// branch. Values are deliberately small positive ints, away from GLFW's range.
-enum class TouchButton : int {
-    Use = 1,
-    Jump = 2,
-    Dig = 3,
-    Torch = 4,
-    Pause = 5,
-};
-
 class Window {
 public:
+    Window() = default;
+    ~Window() { shutdown(); }
+    Window(const Window&) = delete;
+    Window& operator=(const Window&) = delete;
+
+    // The activity android_main received. Set before any init().
+    static void setNativeApp(android_app* app);
+    // Handle the pending activity commands and input, waiting up to timeoutMs
+    // for the first one (-1 = until one arrives). Android blocks its UI thread
+    // until commands are taken, so long work must keep calling this.
+    static void pumpApp(android_app* app, int timeoutMs);
+
+    // Takes over the activity's events and waits for its surface. False when
+    // the activity is closed first. The size and title arguments are ignored:
+    // the game is always fullscreen.
     bool init(int width, int height, const std::string& title, bool visible = true);
     void shutdown();
     void pollEvents();
@@ -51,53 +59,62 @@ public:
     bool mouseCaptured() const { return m_mouseCaptured; }
 
     void* handle() const { return m_nativeWindow; }
-    bool focused() const { return m_focused && !m_destroyed; }
+    bool focused() const { return m_resumed && m_hasFocus && !m_destroyed; }
     bool iconified() const { return !m_nativeWindow; }
 
     vf::SurfaceProvider surfaceProvider() const;
 
     // --- Android-only lifecycle / input hooks -----------------------------
-    void attach(android_app* app);
-    // Returns true when a lifecycle change needs the App to act between frames.
-    bool surfaceLost() const { return m_surfaceLost; }
-    void clearSurfaceLost() { m_surfaceLost = false; }
+    // True while there is nothing to draw: no surface, or the activity paused.
+    bool suspended() const { return !m_resumed || !m_nativeWindow; }
+    // Runs when Android is about to take the surface away, while it is still
+    // valid. Anything built on it must be gone when this returns.
+    void setSurfaceReleaseHandler(std::function<void()> release)
+    {
+        m_releaseSurface = std::move(release);
+    }
 
     // Virtual controls read by the game (left-half stick + right-half look).
     glm::vec2 stick() const { return m_stick; }
     void setButton(TouchButton b, bool down);
 
-    // Menus take over the whole touch surface: one finger becomes an ImGui
-    // mouse position, held while down. Gameplay touches stay with the stick.
-    void setUiTouchMode(bool on) { m_uiTouch = on; }
-    bool consumeTap(float& x, float& y, bool& down) const;
+    // Menus take over the whole touch surface: one finger acts as the mouse.
+    // Gameplay touches stay with the stick.
+    void setUiTouchMode(bool on);
+    struct UiTouch {
+        float x, y;
+        bool down;
+    };
+    // What the menu finger did since the last call, in order, so a tap that
+    // starts and ends between two frames is not lost.
+    std::vector<UiTouch> takeUiTouches();
 
 private:
     void handleAppCommand(int32_t cmd);
     int32_t handleInput(AInputEvent* event);
-    void updateButtonZones(float x, float y, int32_t pointerId, bool down);
     void releasePointer(int32_t id);
+    void releaseAllPointers();
 
     android_app* m_app = nullptr;
     ANativeWindow* m_nativeWindow = nullptr;
-    int m_width = 1, m_height = 1;
-    bool m_resized = false, m_destroyed = false, m_focused = true;
-    bool m_mouseCaptured = false, m_surfaceLost = false;
+    std::function<void()> m_releaseSurface;
+    bool m_resized = false, m_destroyed = false;
+    bool m_resumed = true, m_hasFocus = true;
+    bool m_mouseCaptured = false;
 
     struct Pointer {
         int32_t id = -1;
         float x = 0.f, y = 0.f;
         float startX = 0.f, startY = 0.f;
-        bool look = false;
-        bool button = false;
     };
     Pointer m_stickPointer, m_lookPointer, m_buttonPointer;
     glm::vec2 m_stick { 0.f };
     mutable double m_lookDx = 0.0, m_lookDy = 0.0;
     unsigned m_buttons = 0;
     bool m_uiTouch = false;
-    int32_t m_tapId = -1;
-    float m_tapX = 0.f, m_tapY = 0.f;
-    bool m_tapDown = false;
+    int32_t m_uiPointer = -1;
+    float m_uiX = 0.f, m_uiY = 0.f;
+    std::vector<UiTouch> m_uiTouches;
 };
 
 } // namespace vf

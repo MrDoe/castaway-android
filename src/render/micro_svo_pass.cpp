@@ -721,7 +721,7 @@ bool MicroSvoPass::init(const Context& ctx)
     // Pool sizes cover every binding above: STORAGE_IMAGE 8/9/12/13/14 (5),
     // STORAGE_BUFFER 1-6 + 10 + 11 (8), UNIFORM_BUFFER 7/23/25 (3),
     // COMBINED_IMAGE_SAMPLER 22/26 (2).
-    VkDescriptorPoolSize sizes[4] = { { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 5 },
+    VkDescriptorPoolSize sizes[4] = { { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 6 },
                                        { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 9 },
                                        { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 3 },
                                        { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2 } };

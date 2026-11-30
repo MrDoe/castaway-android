@@ -1,14 +1,15 @@
 #pragma once
+#include <functional>
 #include <string>
 
 struct android_app;
 
 namespace vf::android {
 
-// Copy the APK asset pack into app-private storage once (a version marker
-// prevents a re-copy on every launch). The engine reads/writes real files,
-// including the game's save slot, so the scenery cannot live inside the APK.
+// Copy the APK's asset pack (platform/asset_pack.hpp) into app-private storage
+// unless this version of it is already there. `tick` runs between pieces so
+// the caller can keep answering Android during the first, long copy.
 bool extractPack(android_app* app, const std::string& filesDir,
-                 const std::string& version);
+                 const std::function<void()>& tick);
 
 } // namespace vf::android

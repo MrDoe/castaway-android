@@ -24,6 +24,8 @@ public:
     bool initSpatial();
     void shutdown();
     bool active() const;
+    // Stop or restart the output device, for an app going to the background.
+    void setSuspended(bool suspended);
 
     // The mixer, held against the device thread while the handle lives.
     class Locked {

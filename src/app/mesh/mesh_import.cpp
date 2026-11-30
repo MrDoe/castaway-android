@@ -15,7 +15,7 @@ void App::rescanMeshFiles()
 {
     m_meshFiles.clear();
     namespace fs = std::filesystem;
-    const fs::path assetDir(std::string(vf::assetDir()));
+    const fs::path assetDir { vf::assetDir() };
     auto addFile = [&](const fs::path& path) {
         std::error_code ec;
         if (!fs::is_regular_file(path, ec) || ec)

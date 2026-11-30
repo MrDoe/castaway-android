@@ -15,6 +15,11 @@ public:
     bool init(const SurfaceProvider& provider, bool wantValidation);
     void shutdown();
 
+    // The surface alone, for window systems that take it away and hand out a
+    // new one (Android). Destroy the swapchain first.
+    bool createSurface(const SurfaceProvider& provider);
+    void destroySurface();
+
     VkInstance instance() const { return m_instance; }
     VkPhysicalDevice physicalDevice() const { return m_physical; }
     VkDevice device() const { return m_device; }

@@ -123,6 +123,12 @@ private:
     bool initWindow(const Args& args);
     bool initVulkan();
     void destroy();
+#ifdef VF_MOBILE
+    // Android takes the surface away in the background (rhi/surface.cpp).
+    void releaseSurface();
+    bool readySurface(); // false = nothing to draw to yet
+    bool m_suspended = false;
+#endif
     bool createOffscreen(uint32_t w, uint32_t h);
     // 3DGS OIT targets are created on first use, not for every run: four
     // full-res RGBA16F images are ~16 MiB at 960x540 and ~46 MiB at 1600x900.
@@ -1381,6 +1387,8 @@ public:
     // Android-only input adapters (game/game_touch.cpp, ui/touch_input.cpp).
     GameKeys gameTouchKeys();
     void feedTouchToImGui();
+    // Going to the background: pause, save and go quiet; and back again.
+    void gameSuspend(bool suspend);
 #endif
     void shutdownGame();
     void drawGameHud(); // game/game_hud.cpp

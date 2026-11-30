@@ -436,7 +436,7 @@ inline bool resolveMeshPath(const std::string& requested, std::string& resolved,
     }
 
     namespace fs = std::filesystem;
-    const fs::path assetDir(fs::path(vf::assetDir()));
+    const fs::path assetDir { vf::assetDir() };
     std::vector<fs::path> candidates;
     const fs::path req(requested);
     if (req.is_absolute()) {

@@ -1,6 +1,7 @@
 // Menu-only touch adapter: gameplay touches belong to the virtual stick and
 // look drag; the menus are plain ImGui buttons and sliders, so a single finger
-// is forwarded as a held mouse press. Called before ImGui::NewFrame().
+// is forwarded as the mouse. It also stands in for the rest of a platform
+// backend. Called before ImGui::NewFrame().
 #include "app/app.hpp"
 
 #ifdef VF_MOBILE
@@ -8,26 +9,25 @@
 
 #include <imgui.h>
 
+#include <algorithm>
+
 namespace vf {
 namespace app {
 
 void App::feedTouchToImGui()
 {
     ImGuiIO& io = ImGui::GetIO();
-    const bool menus = !m_game.active || m_game.screen != GameScreen::Playing;
-    m_window.setUiTouchMode(menus);
-    if (!menus) {
-        io.MouseDown[0] = false;
-        return;
-    }
+    // with no GLFW backend nobody else reports the screen and the clock
+    const VkExtent2D screen = m_swapchain.extent();
+    io.DisplaySize = ImVec2(float(screen.width), float(screen.height));
+    io.DeltaTime = std::max(m_lastFrameMs / 1000.0f, 1e-4f);
 
-    float x = 0.f, y = 0.f;
-    bool down = false;
-    if (m_window.consumeTap(x, y, down)) {
-        io.MousePos = ImVec2(x, y);
-        io.MouseDown[0] = down;
-    } else {
-        io.MouseDown[0] = false;
+    m_window.setUiTouchMode(!m_game.active || m_game.screen != GameScreen::Playing);
+    io.AddMouseSourceEvent(ImGuiMouseSource_TouchScreen);
+    // queued events: ImGui spreads a press and release over frames itself
+    for (const auto& touch : m_window.takeUiTouches()) {
+        io.AddMousePosEvent(touch.x, touch.y);
+        io.AddMouseButtonEvent(0, touch.down);
     }
 }
 
