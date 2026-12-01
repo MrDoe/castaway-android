@@ -678,7 +678,12 @@ void App::loadMicroObjects()
     // separates "the raster mesh pass flickers" from "the micro pass flickers".
     // A run with it set is NOT the shipping configuration — label it.
     const char* meshEnv = std::getenv("VF_MESH");
-    const bool meshOn = !(meshEnv && meshEnv[0] == '0');
+    const bool meshOn =
+#ifdef VF_MOBILE
+        false; // Adreno shader compiler crashes on the mesh pipeline; render from the traced field instead.
+#else
+        !(meshEnv && meshEnv[0] == '0');
+#endif
     if (meshOn) {
         for (const auto& pm : pendingMeshes)
             m_microSvoPass.setMesh(pm.first, pm.second);

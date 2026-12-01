@@ -1328,11 +1328,13 @@ bool SplatPass::createCullPipeline()
     cpi.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
     cpi.stage.module = mod;
     cpi.stage.pName = "main";
-    VkResult r = vkCreateComputePipelines(dev, m_ctx->pipelineCache(), 1, &cpi, nullptr, &m_cullPipe);
+    VkResult r = vkCreateComputePipelines(dev, VK_NULL_HANDLE, 1, &cpi, nullptr, &m_cullPipe);
     vkDestroyShaderModule(dev, mod, nullptr);
     if (r != VK_SUCCESS) {
-        spdlog::critical("splat: cull pipeline failed");
-        return false;
+        spdlog::warn("splat: cull pipeline failed (VkResult {}) - GPU cull disabled",
+                    int(r));
+        m_cullPipe = VK_NULL_HANDLE;
+        return true;
     }
     return true;
 }

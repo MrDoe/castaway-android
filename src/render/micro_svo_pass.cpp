@@ -557,6 +557,7 @@ bool MicroSvoPass::init(const Context& ctx)
     // never touched. Linear depth (zc / 200 m) in the vertex shader keeps the
     // two trivially in step, and the depth test is what orders two overlapping
     // objects' gpos writes.
+#ifndef VF_MOBILE
     {
         auto makeModule = [&](const char* file, VkShaderModule* out) {
             auto spirv = loadSpirv(std::string(vf::shaderDir()) + "/" + file);
@@ -717,6 +718,7 @@ bool MicroSvoPass::init(const Context& ctx)
             return false;
         }
     }
+#endif
 
     // Pool sizes cover every binding above: STORAGE_IMAGE 8/9/12/13/14 (5),
     // STORAGE_BUFFER 1-6 + 10 + 11 (8), UNIFORM_BUFFER 7/23/25 (3),
