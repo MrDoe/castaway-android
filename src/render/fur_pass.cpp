@@ -1003,7 +1003,7 @@ void FurPass::record(VkCommandBuffer cmd, const RaymarchPush& push)
             const float z = glm::dot(d, glm::vec3(push.camFwd));
             if (z < -radius)
                 continue; // fully behind
-            if (z > 60.0f + radius)
+            if (z > 30.0f + radius)
                 continue; // too far (sub-pixel fur)
             const float x = glm::dot(d, glm::vec3(push.camRight));
             const float y = glm::dot(d, glm::vec3(push.camUp));
