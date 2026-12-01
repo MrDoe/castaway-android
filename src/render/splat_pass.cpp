@@ -2005,6 +2005,12 @@ void SplatPass::computeDraws(const RaymarchPush& push)
             ncp = glm::clamp(camPos, mn, mn + glm::vec3(cs));
         }
         const float nearDist = std::sqrt(glm::dot(ncp - camPos, ncp - camPos));
+        // Mobile: chunks whose nearest point is beyond the horizon contribute
+        // sub-pixel fragments; skip them to save a geometry pass.
+#ifdef VF_MOBILE
+        if (nearDist > 60.0f)
+            continue;
+#endif
         // LOD ring selection replaces the chunk's base terrain run; object
         // surfels ride along unmerged inside the ring (trees must never
         // vanish).
@@ -2626,6 +2632,7 @@ void SplatPass::record(VkCommandBuffer cmd, const RaymarchPush& push, VkExtent2D
     const float bandBias = floatDepth() ? 0.0f : -depthTol * float(1 << 23);
     if (nDraws > 0) {
         drawOpaque(m_coverage ? m_opaqueBaseCovPipe : m_opaqueBasePipe, 0);
+#ifndef VF_MOBILE
         // Front-surface depth band: pull the band fragments toward the camera
         // by depthTol via the dynamic rasterizer depth bias. The shader no
         // longer writes gl_FragDepth, so early-Z rejects everything farther
@@ -2636,6 +2643,7 @@ void SplatPass::record(VkCommandBuffer cmd, const RaymarchPush& push, VkExtent2D
         // shader applies the same offset and the rasterizer adds none.
         vkCmdSetDepthBias(cmd, bandBias, 0.0f, 0.0f);
         drawOpaque(m_opaquePipe, 0);
+#endif
     }
     // water surfels: blended over, depth-tested, no depth write.
     // Culled per chunk like opaque (off-screen lake chunks emit nothing).
@@ -2650,10 +2658,12 @@ void SplatPass::record(VkCommandBuffer cmd, const RaymarchPush& push, VkExtent2D
         }
     }
     // lone-disk rims last, over whatever lies behind them (same band bias)
+#ifndef VF_MOBILE
     if (nDraws > 0 && m_softRims > 0.0f) {
         vkCmdSetDepthBias(cmd, bandBias, 0.0f, 0.0f);
         drawOpaque(m_rimPipe, 0);
     }
+#endif
     m_cmdSlot = (m_cmdSlot + 1) % 3;
 
     vkCmdEndRendering(cmd);

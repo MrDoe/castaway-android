@@ -45,8 +45,8 @@ int runGame(android_app* app)
     // preset still wins on later launches.
     setenv("VF_GAME_PRESET", "low", 1);
     setenv("VF_RENDER_SCALE", "0.25", 1);
-    setenv("VF_LOD1", "10", 1);
-    setenv("VF_LOD2", "30", 1);
+    setenv("VF_LOD1", "5", 1);
+    setenv("VF_LOD2", "15", 1);
     // Occlusion culling removes the whole world on AMD (suspected: the depth
     // pyramid's write target never advances past mip 0). A tile-based phone GPU
     // removes hidden surfaces itself anyway.

@@ -1040,7 +1040,7 @@ void MicroSvoPass::record(VkCommandBuffer cmd, const RaymarchPush& push,
             const float radius = 0.5f * glm::length(mx - mn) + 0.30f;
             if (zc < -radius)
                 continue; // fully behind the camera
-            if (zc > 30.0f + radius)
+            if (zc > 15.0f + radius)
                 continue; // too far (sub-pixel)
             const float xc = glm::dot(d, glm::vec3(push.camRight));
             const float yc = glm::dot(d, glm::vec3(push.camUp));

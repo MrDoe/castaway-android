@@ -781,6 +781,10 @@ void App::gameInitSettings()
     s.furOpacity = m_furOpacity;
     // A launch preset is the mobile default: it applies to a fresh save,
     // while a player's saved choices still win on later launches.
+    vf::game::loadSettings(g.settingsFile, s);
+    // A launch preset (mobile default) must win over a stale saved
+    // settings.json, otherwise a device that once ran on high quality keeps
+    // paying for SSR/SSAO/fog even after the Low preset is selected.
     if (const char* preset = getenv("VF_GAME_PRESET")) {
         if (!strcmp(preset, "low"))
             s.apply(vf::game::Preset::Low);
@@ -791,7 +795,6 @@ void App::gameInitSettings()
         else
             spdlog::warn("VF_GAME_PRESET='{}' ignored (use low|medium|high)", preset);
     }
-    vf::game::loadSettings(g.settingsFile, s);
     gameApplySettings();
     // run.cpp applies saved player settings after the first coat was grown,
     // so re-grow once here with the persisted density/length/alpha.
