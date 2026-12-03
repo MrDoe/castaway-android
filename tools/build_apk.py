@@ -8,6 +8,7 @@ asset pack and runs the game.
 
 Usage: python3 tools/build_apk.py [--abi arm64-v8a|x86_64] [--out APK]
                                   [--version-code N] [--version-name NAME]
+                                  [--keep-stage]
 
 Phones are arm64-v8a; x86_64 is for the emulator. Everything is written under
 build-android/ (--work). The APK is signed with ~/.android/debug.keystore, good
@@ -17,6 +18,7 @@ one cannot be installed over the old app without removing it and its saves.
 """
 import argparse
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -131,6 +133,8 @@ def main():
                          "normal app instead of replacing it (its own files and saves)")
     ap.add_argument("--debuggable", action="store_true",
                     help="let `adb shell run-as` reach the app's files (never for a release)")
+    ap.add_argument("--keep-stage", action="store_true",
+                    help="keep this build's staging folder (about 450 MB) for inspection")
     args = ap.parse_args()
 
     ndk = find_ndk()
@@ -185,6 +189,12 @@ def main():
     run([bt / "apksigner", "verify", "--print-certs", out])
     run([bt / "zipalign", "-c", "-P", "16", "4", out])
     print(f"APK: {out} ({out.stat().st_size / (1024 * 1024):.1f} MiB)")
+    # Only this run's own folder, and only after a good build: a failed one
+    # keeps it so there is something to look at.
+    if args.keep_stage:
+        print(f"staging folder kept: {stage}")
+    else:
+        shutil.rmtree(stage)
 
 
 if __name__ == "__main__":

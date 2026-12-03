@@ -46,8 +46,8 @@ adb logcat -s voxelforge                    # the engine's log
 - The APK is signed with `~/.android/debug.keystore`. For a release set
   `VF_KEYSTORE`, `VF_KEY_ALIAS` and `VF_KEYSTORE_PASS`. Keep the key, and raise
   `--version-code` for every update handed out.
-- Each run leaves a `build-android/stage-*` folder (about 450 MB); delete old
-  ones by hand.
+- A successful run removes its own `build-android/stage-*` folder (about 450 MB);
+  `--keep-stage` keeps it. A failed run leaves it behind.
 - On a laptop with two GPUs the emulator may crash with `-gpu host`; pointing
   `VK_DRIVER_FILES` at one driver for the emulator process avoids it.
 
