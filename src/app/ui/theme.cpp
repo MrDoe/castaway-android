@@ -130,6 +130,7 @@ void App::initImGui()
     vkCreateSampler(m_ctx.device(), &sci, nullptr, &m_uiSampler);
     m_scenePreview = getenv("VF_SCENE_PREVIEW") != nullptr;
 
+#ifndef VF_GAME_ONLY
     // AI chat
     if (!m_chatInitialized) {
         std::string aiErr;
@@ -137,6 +138,7 @@ void App::initImGui()
             spdlog::warn("AI panel: OpenCode service unavailable ({})", aiErr);
         m_chatInitialized = true;
     }
+#endif
 }
 
 void App::rebuildUiFont()

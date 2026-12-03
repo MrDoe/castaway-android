@@ -1,5 +1,7 @@
 #pragma once
 
+#include <imgui.h>
+
 // One thing the frame loop must never forget: while a text field owns the
 // keyboard, NOTHING elsewhere in the loop may act on the keyboard or move the
 // view. That gate lives here so the input slices share one reading of one flag.

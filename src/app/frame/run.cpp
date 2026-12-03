@@ -94,6 +94,22 @@ void App::setSunTime(float hours)
                  disp, e, a);
 }
 
+void App::shutdownImGui()
+{
+    if (!ImGui::GetCurrentContext())
+        return;
+    vkDeviceWaitIdle(m_ctx.device());
+    if (m_uiSampler) {
+        vkDestroySampler(m_ctx.device(), m_uiSampler, nullptr);
+        m_uiSampler = VK_NULL_HANDLE;
+    }
+    ImGui_ImplVulkan_Shutdown();
+#ifndef VF_MOBILE
+    ImGui_ImplGlfw_Shutdown();
+#endif
+    ImGui::DestroyContext();
+}
+
 int App::run(const Args& args)
 {
     // Every slice below reads the arguments through m_args, so publish them
@@ -216,6 +232,8 @@ int App::run(const Args& args)
     m_editable.ensureManifest();
     if (!initVulkan()) {
         spdlog::critical("vulkan init failed");
+        endLoadingScreen();
+        shutdownImGui();
         destroy();
         return 1;
     }
@@ -224,7 +242,8 @@ int App::run(const Args& args)
     if (const int rc = runStartupTestHooks())
         return rc;
 
-    initImGui();
+    if (!ImGui::GetCurrentContext()) // the loading screen may have made it
+        initImGui();
     // The per-frame state has to exist before the env overrides run, because
     // VF_HUD_SHOT fills a field of it.
     FrameInputs fx;
@@ -289,6 +308,9 @@ int App::run(const Args& args)
             m_window.clearResized();
             handleResize();
         }
+        applyResolutionScale(); // a new choice in Options; usually a no-op
+        if (m_grassCardsOn != ((m_renderFlags & (1 << 13)) != 0))
+            rebuildGrassCards(); // the grass switch changed
         runPreInputTestHooks();
         pollWorldAndTextures(dt);
         // The micro objects' autonomous behaviours (a walking animal). The
@@ -384,15 +406,7 @@ int App::run(const Args& args)
 
     vkDeviceWaitIdle(m_ctx.device());
     shutdownGame();
-    if (m_uiSampler) {
-        vkDestroySampler(m_ctx.device(), m_uiSampler, nullptr);
-        m_uiSampler = VK_NULL_HANDLE;
-    }
-    ImGui_ImplVulkan_Shutdown();
-#ifndef VF_MOBILE
-    ImGui_ImplGlfw_Shutdown();
-#endif
-    ImGui::DestroyContext();
+    shutdownImGui();
     destroy();
     return m_game.exitStatus;
 }

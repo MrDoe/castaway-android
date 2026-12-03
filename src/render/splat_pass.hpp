@@ -330,7 +330,10 @@ private:
     // Hi-Z build pipeline (own layout/set — splat_hiz.comp has different bindings)
     VkDescriptorSetLayout m_hizSetLayout = VK_NULL_HANDLE;
     VkDescriptorPool m_hizPool = VK_NULL_HANDLE;
-    VkDescriptorSet m_hizSet = VK_NULL_HANDLE;
+    // One set per mip, written once in createDepthResources: binding 8 is that
+    // mip's storage view, 9 the previous mip's. Never rewritten while a
+    // command buffer is recording (every dispatch would see the last write).
+    VkDescriptorSet m_hizSets[kMaxHiZMips] = {};
     VkPipelineLayout m_hizLayout = VK_NULL_HANDLE;
     VkPipeline m_hizPipe = VK_NULL_HANDLE;
     // ---- end occlusion culling ----

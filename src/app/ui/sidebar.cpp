@@ -210,7 +210,11 @@ void App::drawSidebar()
                 case Panel::Render:    drawPanelRender(); break;
                 case Panel::Textures:  drawPanelTextures(); break;
                 case Panel::Mesh:      drawPanelMesh(); break;
+#ifndef VF_GAME_ONLY
                 case Panel::AI:        drawPanelAI(); break;
+#else
+                case Panel::AI:        break;
+#endif
                 case Panel::Animate:   drawPanelAnimate(); break;
                 case Panel::kCount:    break;
                 }

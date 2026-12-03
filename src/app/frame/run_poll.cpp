@@ -83,8 +83,10 @@ void App::pollWorldAndTextures(float dt)
     // the freshly adopted store, never a stale one. They go through
     // applyEditLive — the GUI brush's own implementation.
     // (not in game mode: intents are editor commands and write result files)
+#ifndef VF_GAME_ONLY
     if (m_layers.loaded() && !m_game.active)
         consumeMcpIntents();
+#endif
 
     // texture hot-swap: a picker edit (write world.json + re-upload) or an
     // on-disk change of a bound image (re-upload only) lands here, between

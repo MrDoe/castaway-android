@@ -28,12 +28,24 @@ in fullscreen.
 | `Esc` | pause menu: resume, options, main menu, return to the start, new game, quit |
 | `F11` | fullscreen on or off |
 
-**Options** has two pages. Changes apply at once and are remembered.
+**Options** has three pages. Changes apply at once and are remembered.
 
 | Page | Contents |
 |---|---|
-| Picture | fullscreen, renderer, surfel size, quality (low, medium, high), single rendering switches (shadows, ambient occlusion, contact shading, reflections, surface detail, grass and leaves, grass shadows, smooth edges, mist, motion blur, depth of field, animal fur) and brightness. The collapsed "Fur coat" section adds density, strand length and opacity (defaults: 5 / cell, 40 mm, 0.9) |
+| Picture | fullscreen, renderer, resolution, surfel size, quality (low, medium, high), single rendering switches (shadows, ambient occlusion, contact shading, reflections, surface detail, grass and leaves, grass shadows, smooth edges, mist, motion blur, depth of field, animal fur) and brightness. The collapsed "Fur coat" section adds density, strand length and opacity (defaults: 5 / cell, 40 mm, 0.9) |
+| Time | the time of day: follow the story (default) or pick any time. It changes the look only; the story's evening goes on as before |
 | Sound | music, effects and voice volume, and 3D audio for headphones ([Sound](#sound)) |
+
+**Resolution** is how many pixels the 3D view is drawn with, as a share of the
+screen's width and height: 0.2, 0.25, 0.35, 0.5, 0.75 or 1 (the slider shows the
+resulting size). The picture is scaled to the screen; menus and text stay at full
+resolution. Lower is faster and blurrier. The default is 1 on a computer and 0.25
+on a phone. It takes effect when you let go of the slider, and the quality presets
+leave it alone. `VF_RENDER_SCALE` (0.2 to 1) overrides it for one run.
+
+**Grass and leaves** draws the ground grass cards. On a phone it also switches the
+near-field virtual blades and leaf tufts, which cost a lot there: on the Adreno
+810 switching it on takes a meadow view from about 24 to 10 frames a second.
 
 **Surfel size** (0.5 to 2) grows or shrinks the surfel disks of the *Surfels* and
 *3DGS* renderers: small is crisper but can leave gaps, large is softer. **Animal
@@ -181,16 +193,16 @@ lines (`audio/lines.json`) with `tools/make_voices.py` and CosyVoice.
 ## Testing
 
 ```sh
-ninja -C build test-game
+ninja -C build check
 ```
 
-This runs the rule unit tests (`tests/test_game_*.cpp`) and
-`tests/game_check.py`, which plays the scripts in `tests/game/` headlessly with
-temporary save folders and checks that the scenery is left untouched. A script
+This runs the rule unit tests (`tests/test_game_*.cpp`, among others) and
+`tests/game_check.py`, which plays `tests/game/smoke.script` headlessly with a
+temporary save folder and checks that the scenery is left untouched. A script
 (`VF_GAME_SCRIPT=file`) drives the game at a fixed 60 Hz; its commands are
-listed in `src/app/game/game_script.cpp`. After moving props or buildings,
-update the waypoints in `tests/game/castaway.script`; the stair waypoints come
-from `lighthouse_info()` in `tools/isle_nature.py`.
+listed in `src/app/game/game_script.cpp`. The stair waypoints of the island
+come from `lighthouse_info()` in `tools/isle_nature.py`. No automated run plays
+the whole quest through any more.
 
 `VF_HUD_SHOT=<frame>:<file.ppm>` captures the view with the HUD and menus, also
 in a headless `--smoke` run (the file has red and blue swapped).

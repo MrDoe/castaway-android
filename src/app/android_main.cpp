@@ -12,6 +12,7 @@
 #include <platform/window_android.hpp>
 #include <voxel/scenery.hpp>
 
+#include <cstdio>
 #include <cstdlib>
 #include <memory>
 #include <string>
@@ -39,18 +40,36 @@ int runGame(android_app* app)
     setenv("VF_SAVE_DIR", (scenery + "/saves/slot1").c_str(), 1);
     // Without a kept cache every start compiles all shaders again.
     setenv("VF_PIPELINE_CACHE", (filesDir + "/pipelines.bin").c_str(), 1);
-    // Mobile defaults for the Snapdragon 7s Gen 4 class: Low disables the
-    // expensive effects, and a 0.5x offscreen is upscaled by the swapchain
-    // blit while the HUD stays at full panel resolution. A saved player
-    // preset still wins on later launches.
+    // Mobile default for the Snapdragon 7s Gen 4 class: Low disables the
+    // expensive effects at every start. The render resolution is the player's
+    // choice in Options (default 0.25x, game/settings.hpp).
     setenv("VF_GAME_PRESET", "low", 1);
-    setenv("VF_RENDER_SCALE", "0.25", 1);
     setenv("VF_LOD1", "5", 1);
     setenv("VF_LOD2", "15", 1);
     // Occlusion culling removes the whole world on AMD (suspected: the depth
     // pyramid's write target never advances past mip 0). A tile-based phone GPU
     // removes hidden surfaces itself anyway.
+    // Hi-Z occlusion culling disabled on mobile (tile GPU + perf/stability).
     setenv("VF_NO_OCCL", "1", 1);
+    setenv("VF_TRACE", "1", 1);
+
+    // Developer hook: KEY=VALUE lines in <files>/env.txt are applied last, so a
+    // debuggable build can be probed (VF_MESH_MOBILE=1, VF_MESH=0, ...) without
+    // a rebuild. Only the app itself or `run-as` can write that folder.
+    if (FILE* f = std::fopen((filesDir + "/env.txt").c_str(), "r")) {
+        char line[256];
+        while (std::fgets(line, sizeof line, f)) {
+            std::string kv(line);
+            while (!kv.empty() && (kv.back() == '\n' || kv.back() == '\r'))
+                kv.pop_back();
+            const size_t eq = kv.find('=');
+            if (eq != std::string::npos && eq > 0) {
+                setenv(kv.substr(0, eq).c_str(), kv.substr(eq + 1).c_str(), 1);
+                spdlog::info("env.txt: {}", kv);
+            }
+        }
+        std::fclose(f);
+    }
 
     // Must precede App construction: App members resolve the scenery root.
     vf::voxel::scenery::setCliScenery("LighthouseIsle");

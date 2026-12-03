@@ -30,13 +30,13 @@ MIN_API = 33
 TARGET_API = 36
 MANIFEST = f"""<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-          package="com.voxelforge.castaway"
+          package="{{package}}"
           android:versionCode="{{code}}" android:versionName="{{name}}">
   <uses-sdk android:minSdkVersion="{MIN_API}" android:targetSdkVersion="{TARGET_API}"/>
   <uses-feature android:name="android.hardware.vulkan.version" android:version="0x403000"
                 android:required="true"/>
   <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
-  <application android:label="Castaway" android:hasCode="false" android:appCategory="game">
+  <application android:label="Castaway" android:hasCode="false" android:appCategory="game"{{debuggable}}>
     <activity android:name="android.app.NativeActivity"
               android:label="Castaway"
               android:screenOrientation="sensorLandscape"
@@ -126,6 +126,11 @@ def main():
     ap.add_argument("--version-code", type=int, default=1,
                     help="raise it for every update you hand out")
     ap.add_argument("--version-name", default="1.0")
+    ap.add_argument("--package", default="com.voxelforge.castaway",
+                    help="Android package id; a different one installs next to the "
+                         "normal app instead of replacing it (its own files and saves)")
+    ap.add_argument("--debuggable", action="store_true",
+                    help="let `adb shell run-as` reach the app's files (never for a release)")
     args = ap.parse_args()
 
     ndk = find_ndk()
@@ -160,7 +165,9 @@ def main():
     run([sys.executable, ROOT / "tools/package_android.py", "--out", assets,
          "--shaders", build / "shaders"])
     manifest = stage / "AndroidManifest.xml"
-    manifest.write_text(MANIFEST.format(code=args.version_code, name=args.version_name))
+    manifest.write_text(MANIFEST.format(
+        code=args.version_code, name=args.version_name, package=args.package,
+        debuggable=' android:debuggable="true"' if args.debuggable else ""))
 
     unsigned = stage / "unsigned.apk"
     run([bt / "aapt2", "link", "-o", unsigned, "-I", platform,

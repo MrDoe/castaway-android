@@ -140,7 +140,7 @@ void App::gameApplyClock()
     if (!m_game.data.clock.enabled || m_args.sunSet)
         return;
     float elev = 0.f, azim = 0.f;
-    sunAnglesForTime(m_game.state.clock, elev, azim);
+    sunAnglesForTime(m_game.settings.shownTime(m_game.state.clock), elev, azim);
     setSunAngles(elev, azim);
 }
 
@@ -804,6 +804,9 @@ void App::gameInitSettings()
 void App::gameApplySettings()
 {
     GameRuntime& g = m_game;
+    // a saved choice this platform cannot draw would crash every start
+    g.settings.renderer =
+        vf::game::supportedRenderer(g.settings.renderer, vf::game::kVoxelsSupported);
     const vf::game::Settings& s = g.settings;
     m_renderFlags = s.renderFlags(m_renderFlags);
     if (m_taaEnabled != s.taa)
@@ -813,6 +816,8 @@ void App::gameApplySettings()
     m_motionBlurEnabled = s.motionBlur;
     m_dofEnabled = s.depthOfField;
     m_exposure = s.exposure;
+    m_resolutionScale = s.resolutionScale; // applied between frames
+    gameApplyClock(); // the sun shows a picked time at once, also in the menu
     m_splatPass.setRadiusScale(s.splatSize);
     m_furPass.setCoats(s.animalFur);
     m_furEnabled = s.animalFur;
@@ -908,6 +913,21 @@ bool App::gameMenu(const std::string& action)
     } else if (action.rfind("renderer ", 0) == 0 && at == GameScreen::Options) {
         if (!g.settings.setRenderer(action.substr(9)))
             return false;
+        changed();
+    } else if (action.rfind("resolution ", 0) == 0 && at == GameScreen::Options) {
+        char* end = nullptr;
+        const float v = std::strtof(action.c_str() + 11, &end);
+        if (end == action.c_str() + 11 || !std::isfinite(v))
+            return false;
+        g.settings.resolutionScale = std::clamp(v, vf::game::kMinResolutionScale,
+                                                vf::game::kMaxResolutionScale);
+        changed();
+    } else if (action.rfind("timeofday ", 0) == 0 && at == GameScreen::Options) {
+        const std::string value = action.substr(10);
+        float hours = -1.0f; // "story"
+        if (value != "story" && !parseSunTime(value.c_str(), hours))
+            return false;
+        g.settings.timeOfDay = hours;
         changed();
     } else if (action.rfind("splatsize ", 0) == 0 && at == GameScreen::Options) {
         char* end = nullptr;

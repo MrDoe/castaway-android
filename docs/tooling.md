@@ -188,6 +188,7 @@ LighthouseIsle has its own baker: `./scenery/LighthouseIsle/bake.sh` (see
 |---|---|
 | `vf_trees` | generate tree layers |
 | `vf_microvox`, `vf_micro_skin`, `vf_micro_mesh_check` | build micro objects, their skinning and mesh checks |
+| `vf_micro_mesh_export <layer.vxw> [--simplify 0.5] [--max-error 0.2]` | extract a closed mesh from a micro layer, optionally with fewer triangles (error bound in cells); verify with `vf_micro_mesh_check`. The isle animals were exported at `--simplify` 0.48 (sheep, goat 1) and 0.5 (goat 2) |
 | `tools/make_sounds.py --source DIR [--music-source DIR]` | build a game's effects (mono FLAC) and music (MP3) from downloaded files; the needed files are listed at the top of the script. Needs ffmpeg |
 | `tools/make_voices.py` | speak `audio/lines.json` with CosyVoice; model and reference clips are given as arguments (`--help`). Needs ffmpeg |
 | `tools/isle_building_textures.py` | the house and barn textures from CC0 ambientCG photos (downloaded once) |
@@ -284,7 +285,7 @@ with a `game.json`). Extra arguments are passed on, e.g. `--new-game` or
 cmake -S . -B build -G Ninja     # configure once
 ninja -C build                   # all programs + shaders
 ninja -C build world             # bake LakesideHamlet terrain (explicit only)
-ninja -C build test-<group>      # run one test group (see Testing)
+ninja -C build check             # build and run the tests (see Testing)
 ./build/vf_tests --test-case='*world*'   # run matching unit tests while iterating
 ```
 

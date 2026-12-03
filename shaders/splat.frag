@@ -294,7 +294,10 @@ void main()
     if ((PASS_MODE == 1 || PASS_MODE == 5) && sp.uSplat.w < 0.5 && alpha < 0.004)
         discard;
 
-    bool isWater = surfelIsWater(vMat.w);
+    // Only the water and OIT pipelines are ever given water surfels. PASS_MODE
+    // is a specialization constant, so the solid pipelines compile without the
+    // water path, which a phone GPU pays for on every pixel even when unused.
+    bool isWater = (PASS_MODE == 0 || PASS_MODE == 5) && surfelIsWater(vMat.w);
     float aoBaked = surfelBakedAo(vMat.w);
     vec3 col;
     // Guidance lane payloads, filled in the branch that knows them. Defaults

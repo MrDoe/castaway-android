@@ -19,21 +19,66 @@ namespace vf {
 namespace app {
 namespace {
 
-// Render the 3D view into a smaller offscreen image and let the existing
-// swapchain blit upscale it. ImGui keeps drawing at full panel resolution, so
-// menus and HUD text stay crisp. Unset = bit-exact desktop behaviour.
-float offscreenScale()
+// VF_RENDER_SCALE, read once; 0 when unset or out of range.
+float forcedResolutionScale()
 {
-    if (const char* e = std::getenv("VF_RENDER_SCALE")) {
+    static const float forced = [] {
+        const char* e = std::getenv("VF_RENDER_SCALE");
+        if (!e)
+            return 0.0f;
         const float v = float(std::atof(e));
-        if (v >= 0.25f && v <= 1.0f)
+        if (v >= vf::game::kMinResolutionScale && v <= vf::game::kMaxResolutionScale)
             return v;
-        spdlog::warn("VF_RENDER_SCALE='{}' ignored (use 0.25..1)", e);
-    }
-    return 1.0f;
+        spdlog::warn("VF_RENDER_SCALE='{}' ignored (use {}..{})", e,
+                     vf::game::kMinResolutionScale, vf::game::kMaxResolutionScale);
+        return 0.0f;
+    }();
+    return forced;
 }
 
 } // namespace
+
+// The 3D view is drawn into its own image and the existing swapchain blit
+// scales it to the screen. ImGui keeps drawing at full resolution, so menus and
+// HUD text stay crisp. At 1.0 the two sizes are the same.
+VkExtent2D App::offscreenExtent() const
+{
+    const float forced = forcedResolutionScale();
+    const vf::game::RenderSize size = vf::game::renderSize(
+        m_swapchain.extent().width, m_swapchain.extent().height,
+        forced > 0.0f ? forced : m_resolutionScale);
+    return { size.width, size.height };
+}
+
+void App::applyResolutionScale()
+{
+    if (!m_swapchain.handle())
+        return;
+    const VkExtent2D want = offscreenExtent();
+    const VkExtent2D have { m_offscreen.extent.width, m_offscreen.extent.height };
+    if (want.width == have.width && want.height == have.height) {
+        m_appliedResolutionScale = m_resolutionScale;
+        return;
+    }
+    vkDeviceWaitIdle(m_ctx.device());
+    if (createOffscreen(want.width, want.height)) {
+        m_appliedResolutionScale = m_resolutionScale;
+        spdlog::info("render size {}x{}", want.width, want.height);
+        return;
+    }
+    // Too big for this GPU: go back and forget the choice, or every later start
+    // would fail the same way.
+    spdlog::error("render size {}x{} failed - keeping {}x{}", want.width, want.height,
+                  have.width, have.height);
+    m_resolutionScale = m_appliedResolutionScale;
+    if (!createOffscreen(have.width, have.height))
+        spdlog::critical("render size {}x{} cannot be restored", have.width, have.height);
+    if (m_game.active) {
+        m_game.settings.resolutionScale = m_resolutionScale;
+        vf::game::saveSettings(m_game.settingsFile, m_game.settings);
+        gameMessage("Not enough graphics memory for that resolution.");
+    }
+}
 
 bool App::initWindow(const Args& args)
 {
@@ -218,10 +263,8 @@ void App::handleResize()
 {
     vkDeviceWaitIdle(m_ctx.device());
     glm::ivec2 fbs = m_window.framebufferSize();
-    const float scale = offscreenScale();
     if (!m_swapchain.recreate(uint32_t(fbs.x), uint32_t(fbs.y)) ||
-        !createOffscreen(uint32_t(m_swapchain.extent().width * scale),
-                         uint32_t(m_swapchain.extent().height * scale)))
+        !createOffscreen(offscreenExtent().width, offscreenExtent().height))
         spdlog::error("resize failed");
     else if (getenv("VF_TRACE"))
         spdlog::info("swapchain recreate: {}x{} framebuffer, {} swapchain images",
@@ -388,6 +431,8 @@ bool App::initVulkan()
     }
     if (!m_swapchain.init(m_ctx, uint32_t(fb.x), uint32_t(fb.y), policy))
         return false;
+    beginLoadingScreen();
+    showLoading("Loading the world", 0.02f);
 
     // chunked-SVO world synthesis (single render path) ---------------------
     // layered world is the single source: the SVO is synthesized directly
@@ -396,7 +441,8 @@ bool App::initVulkan()
         m_manifestPath = vf::voxel::scenery::root() + "/world.json";
         const std::string& manifestPath = m_manifestPath;
         if (!m_studio.active) {
-            if (!m_layers.load(manifestPath)) {
+            if (!loadInBackground("Loading the world", 0.02f, 0.30f,
+                                  [&] { return m_layers.load(manifestPath); })) {
                 spdlog::critical("cannot load {} - run 'ninja -C build world' to bake assets",
                                  manifestPath);
                 return false;
@@ -424,6 +470,7 @@ bool App::initVulkan()
         }
     }
 
+    showLoading("Preparing the graphics", 0.30f);
     // field-derived GPU textures (terrain heights/materials + object shadows)
     if (!m_studio.active) {
         if (!step(uploadTerrainTexture(), "terrain texture upload") ||
@@ -467,6 +514,7 @@ bool App::initVulkan()
         m_microSvoPass.setObjVolumeView(m_objVolImg.view);
     }
 
+    showLoading("Preparing the graphics", 0.42f);
     if (!step(m_taaPass.init(m_ctx), "TAA pass"))
         return false;
     if (!step(m_postPass.init(m_ctx), "post pass"))
@@ -505,7 +553,9 @@ bool App::initVulkan()
     // Load the separate micro SVO worlds now that the pass and its shared
     // resources exist. Independent of the world bake above: these objects are
     // never part of the world record set.
+    showLoading("Preparing the graphics", 0.48f);
     loadMicroObjects();
+    showLoading("Preparing the graphics", 0.54f);
 
     // photorealism passes
     if (!step(m_ssrPass.init(m_ctx), "SSR pass")) return false;
@@ -523,6 +573,7 @@ bool App::initVulkan()
     m_postPass.setExposureBuffer(m_expoPass.exposureBuffer());
     if (!step(m_envPass.init(m_ctx), "environment pass")) return false;
 
+    showLoading("Preparing the graphics", 0.58f);
     // optional PNG texture atlas (world.json "textures" table; a missing
     // table is not an error - the palette path stays bit-exact). Both
     // pipelines must be initialised before the descriptors are written.
@@ -570,9 +621,7 @@ bool App::initVulkan()
         }
     }
 
-    const float scale = offscreenScale();
-    if (!step(createOffscreen(uint32_t(m_swapchain.extent().width * scale),
-                              uint32_t(m_swapchain.extent().height * scale)),
+    if (!step(createOffscreen(offscreenExtent().width, offscreenExtent().height),
               "offscreen targets"))
         return false;
 
@@ -609,8 +658,10 @@ bool App::initVulkan()
     const bool headlessAtInit = m_args.selftest || m_args.smokeFrames > 0 ||
                                 !m_args.shot.empty() || !m_args.shots.empty();
     // Both Splats and Dgs rasterize surfels; only SVO can skip the bake.
-    if (m_renderMode != RenderMode::Svo || !headlessAtInit)
+    if (m_renderMode != RenderMode::Svo || !headlessAtInit) {
+        showLoading("Building the landscape", 0.64f);
         rebuildSurfels();
+    }
 
     // LiveEditor first-touch seeding: splice from the GPU's current chunk run
     // (base surfels) instead of re-baking the whole chunk, so painting starts
@@ -633,6 +684,7 @@ bool App::initVulkan()
                         size_t(n - parentCount) * sizeof(vf::voxel::Surfel));
         return range;
     });
+    showLoading("Almost there", 0.98f);
     if (!m_studio.active) loadStoreOverlay(); // restore the async-saved live-edit overlay, if any
 
     // VF_DUMP_CHUNK=N: read one chunk's base surfels back from the GPU and
@@ -690,12 +742,15 @@ bool App::initVulkan()
         spdlog::warn("timestamp query pool unavailable - GPU profiling disabled");
     }
     m_ctx.savePipelineCache(); // every pipeline exists now
+    endLoadingScreen();
     return true;
 }
 
 void App::destroy()
 {
+#ifndef VF_GAME_ONLY
     m_chatUi.shutdown();
+#endif
     if (!m_ctx.device()) {
         // init failed before device creation: only tear down what exists
         m_swapchain.destroy();

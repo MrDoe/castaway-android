@@ -92,7 +92,7 @@ runtime_edits.vxw ─────────┘  (brush edits applied on top)
 | Page | For | Contents |
 |---|---|---|
 | [`getting-started.md`](getting-started.md) | users, new devs | requirements, build, asset bake, controls, headless modes, troubleshooting |
-| [`game.md`](game.md) | players, game authors | `--game`, Castaway, controls, saves, the `game.json` format, scenery lights, wind and moving objects, `test-game` |
+| [`game.md`](game.md) | players, game authors | `--game`, Castaway, controls, saves, the `game.json` format, scenery lights, wind and moving objects, the scripted playthrough |
 | [`lighthouse_isle.md`](lighthouse_isle.md) | scenery authors | the LighthouseIsle landform, objects, animals and re-baking |
 | [`architecture.md`](architecture.md) | contributors | data flow, per-module responsibilities, synthesis pipeline, hot-reload model, frame loop |
 | [`world-format.md`](world-format.md) | contributors | VXW v1 binary spec, `VoxelRecord`, manifest schema, layer merge semantics, `worldfile` API |
@@ -101,7 +101,7 @@ runtime_edits.vxw ─────────┘  (brush edits applied on top)
 | [`ai-editing.md`](ai-editing.md) | users, contributors | chat env vars, tool normalization, `EditableWorld` API, `vf_mcp` JSON-RPC reference |
 | [`sceneries.md`](sceneries.md) | users, contributors | scenery folder layout, `assets/` as the shared library, path resolution & selection, what moves on a switch |
 | [`tooling.md`](tooling.md) | users, contributors | full CLI/env reference (`voxelforge`, `vf_mcp`, `vf_slice`, `heightmap_gen`), `start.sh` |
-| [`testing.md`](testing.md) | contributors | test gates in order, suite breakdown, `visual_check` internals, debugging workflows |
+| [`testing.md`](testing.md) | contributors | the one `check` target and what its four tests cover |
 | [`contributing.md`](contributing.md) | contributors | project invariants, code conventions, gotcha catalog, how-to recipes |
 
 

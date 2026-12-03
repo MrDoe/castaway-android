@@ -1593,11 +1593,21 @@ bool SplatPass::createDepthResources(uint32_t w, uint32_t h)
     uint32_t nm = 1;
     for (uint32_t side = std::max(w, h); side > 1; side >>= 1)
         ++nm;
-    destroyImage3D(*m_ctx, m_hiz);
-    for (int i = 0; i < nm && i < kMaxHiZMips; ++i)
-        m_hizViews[i] = VK_NULL_HANDLE;
+    nm = std::min(nm, kMaxHiZMips);
+    // A resize (or a new Android surface) lands here again: free the old
+    // pyramid's views and sampler, not just forget them.
+    for (auto& v : m_hizViews) {
+        if (v)
+            vkDestroyImageView(m_ctx->device(), v, nullptr);
+        v = VK_NULL_HANDLE;
+    }
+    if (m_hizSampledView)
+        vkDestroyImageView(m_ctx->device(), m_hizSampledView, nullptr);
     m_hizSampledView = VK_NULL_HANDLE;
+    if (m_hizSampler)
+        vkDestroySampler(m_ctx->device(), m_hizSampler, nullptr);
     m_hizSampler = VK_NULL_HANDLE;
+    destroyImage3D(*m_ctx, m_hiz);
     m_hizNumMips = nm;
     VkImageCreateInfo ii { VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO };
     ii.imageType = VK_IMAGE_TYPE_2D;
@@ -1677,7 +1687,7 @@ bool SplatPass::createDepthResources(uint32_t w, uint32_t h)
         // destroy old if recreateDepth is called again
         if (m_hizPipe) { vkDestroyPipeline(dev, m_hizPipe, nullptr); m_hizPipe = VK_NULL_HANDLE; }
         if (m_hizLayout) { vkDestroyPipelineLayout(dev, m_hizLayout, nullptr); m_hizLayout = VK_NULL_HANDLE; }
-        if (m_hizSet) { m_hizSet = VK_NULL_HANDLE; } // pool reset below
+        for (auto& hs : m_hizSets) hs = VK_NULL_HANDLE; // freed with the pool below
         if (m_hizPool) { vkDestroyDescriptorPool(dev, m_hizPool, nullptr); m_hizPool = VK_NULL_HANDLE; }
         if (m_hizSetLayout) { vkDestroyDescriptorSetLayout(dev, m_hizSetLayout, nullptr); m_hizSetLayout = VK_NULL_HANDLE; }
         // descriptor set layout: binding 0 = sampler2D (depth), 8 = writeonly image2D, 9 = readonly image2D
@@ -1697,27 +1707,38 @@ bool SplatPass::createDepthResources(uint32_t w, uint32_t h)
         hpli.pushConstantRangeCount = 1; hpli.pPushConstantRanges = &hpc;
         if (vkCreatePipelineLayout(dev, &hpli, nullptr, &m_hizLayout) != VK_SUCCESS)
             return false;
-        // descriptor pool + set
-        VkDescriptorPoolSize hps[] = { { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1 },
-                                       { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 2 } };
+        // descriptor pool + one set per mip (see m_hizSets)
+        VkDescriptorPoolSize hps[] = { { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, nm },
+                                       { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 2 * nm } };
         VkDescriptorPoolCreateInfo hpi { VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO };
-        hpi.maxSets = 1; hpi.poolSizeCount = 2; hpi.pPoolSizes = hps;
+        hpi.maxSets = nm; hpi.poolSizeCount = 2; hpi.pPoolSizes = hps;
         if (vkCreateDescriptorPool(dev, &hpi, nullptr, &m_hizPool) != VK_SUCCESS)
             return false;
+        VkDescriptorSetLayout hls[kMaxHiZMips];
+        for (uint32_t i = 0; i < nm; ++i)
+            hls[i] = m_hizSetLayout;
         VkDescriptorSetAllocateInfo hai { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO };
-        hai.descriptorPool = m_hizPool; hai.descriptorSetCount = 1; hai.pSetLayouts = &m_hizSetLayout;
-        if (vkAllocateDescriptorSets(dev, &hai, &m_hizSet) != VK_SUCCESS)
+        hai.descriptorPool = m_hizPool; hai.descriptorSetCount = nm; hai.pSetLayouts = hls;
+        if (vkAllocateDescriptorSets(dev, &hai, m_hizSets) != VK_SUCCESS)
             return false;
-        // initial descriptor write: binding 0 = depth sampler, binding 8 = mip0 storage
+        // Every binding the shader declares is written in every set. Mip 0
+        // reads the depth (binding 9 then names mip 0 too, but is never
+        // loaded); mip i reads mip i-1.
         VkDescriptorImageInfo hDepthDi { m_depthSampler, m_depthSampleView,
                                           VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
-        VkDescriptorImageInfo hMip0Di { VkSampler(), m_hizViews[0], VK_IMAGE_LAYOUT_GENERAL };
-        VkWriteDescriptorSet hw[2] = {};
-        hw[0] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, m_hizSet, 0, 0, 1,
-                   VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &hDepthDi, nullptr };
-        hw[1] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, m_hizSet, 8, 0, 1,
-                   VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &hMip0Di, nullptr };
-        vkUpdateDescriptorSets(dev, 2, hw, 0, nullptr);
+        for (uint32_t i = 0; i < nm; ++i) {
+            VkDescriptorImageInfo outDi { VkSampler(), m_hizViews[i], VK_IMAGE_LAYOUT_GENERAL };
+            VkDescriptorImageInfo inDi { VkSampler(), m_hizViews[i > 0 ? i - 1 : 0],
+                                         VK_IMAGE_LAYOUT_GENERAL };
+            VkWriteDescriptorSet hw[3] = {};
+            hw[0] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, m_hizSets[i], 0, 0, 1,
+                      VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &hDepthDi, nullptr };
+            hw[1] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, m_hizSets[i], 8, 0, 1,
+                      VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &outDi, nullptr };
+            hw[2] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, m_hizSets[i], 9, 0, 1,
+                      VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &inDi, nullptr };
+            vkUpdateDescriptorSets(dev, 3, hw, 0, nullptr);
+        }
         // compute pipeline
         auto spirv = loadSpirv(std::string(vf::shaderDir()) + "/splat_hiz.comp.spv");
         if (spirv.empty()) return false;
@@ -2425,25 +2446,20 @@ void SplatPass::record(VkCommandBuffer cmd, const RaymarchPush& push, VkExtent2D
             di.memoryBarrierCount = 1; di.pMemoryBarriers = &mb;
             vkCmdPipelineBarrier2(cmd, &di);
         };
-        // bind Hi-Z build pipeline + descriptor set
+        // bind Hi-Z build pipeline; each mip binds its own prewritten set
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, m_hizPipe);
-        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, m_hizLayout, 0, 1,
-                                &m_hizSet, 0, nullptr);
         for (uint32_t mi = 0; mi < uint32_t(m_hizNumMips); ++mi) {
-            // update binding 9 (prev mip read) for mi > 0
-            if (mi > 0) {
-                VkDescriptorImageInfo prevDi { VkSampler(), m_hizViews[mi - 1], VK_IMAGE_LAYOUT_GENERAL };
-                VkWriteDescriptorSet w9 { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, m_hizSet, 9, 0, 1,
-                                           VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &prevDi, nullptr };
-                vkUpdateDescriptorSets(m_ctx->device(), 1, &w9, 0, nullptr);
-            }
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, m_hizLayout, 0, 1,
+                                    &m_hizSets[mi], 0, nullptr);
+            // Vulkan mip extents never drop below 1 (a 1280x720 pyramid's
+            // last mips are N x 1, not N x 0).
+            const uint32_t mw = std::max(1u, m_hiz.extent.width >> mi);
+            const uint32_t mh = std::max(1u, m_hiz.extent.height >> mi);
             struct { glm::vec2 size; int32_t mipLevel; } hpc {
-                { float(m_hiz.extent.width >> mi), float(m_hiz.extent.height >> mi) },
-                int32_t(mi)
+                { float(mw), float(mh) }, int32_t(mi)
             };
             vkCmdPushConstants(cmd, m_hizLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(hpc), &hpc);
-            vkCmdDispatch(cmd, (uint32_t(m_hiz.extent.width >> mi) + 7) / 8,
-                          (uint32_t(m_hiz.extent.height >> mi) + 7) / 8, 1);
+            vkCmdDispatch(cmd, (mw + 7) / 8, (mh + 7) / 8, 1);
             if (mi + 1 < uint32_t(m_hizNumMips))
                 cbar(VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
                      VK_ACCESS_2_SHADER_STORAGE_READ_BIT);

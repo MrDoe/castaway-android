@@ -1,0 +1,37 @@
+# One short run through the game (tests/game_check.py): a new game, the first
+# find on foot, the options, and save and quit.
+settle
+wait 0.5
+expect screen playing
+expect noflag item:backpack
+walk -4.0 -25.8
+walk -10.0 -24.4
+walk -15.0 -22.2
+walk -19.0 -19.8
+walk -21.4 -17.8
+walk -22.0 -16.5
+lookat -23.1 0.8 -17.2
+expect prompt backpack
+use
+expect flag item:backpack
+expect played pickup
+
+pause
+menu options
+expect resolution 1.00
+menu resolution 0.50
+wait 0.2
+expect resolution 0.50
+menu timeofday 23:00
+expect timeofday 23:00
+menu timeofday story
+expect timeofday story
+menu renderer 3dgs
+wait 0.2
+expect renderer 3dgs
+menu renderer surfels
+expect grass on
+menu toggle grass
+wait 0.2
+expect grass off
+menu back

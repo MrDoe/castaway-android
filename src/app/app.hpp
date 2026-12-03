@@ -64,8 +64,11 @@
 #include "voxel/scenery.hpp"
 #include "voxel/surfelize.hpp"
 #include "voxel/worldfile.hpp"
+#ifndef VF_GAME_ONLY
+// the AI panel and the vf_mcp intents are editor features
 #include "ai/ollama_client.hpp"
 #include "app/chat_ui.hpp"
+#endif
 #include "app/cli/args.hpp"
 #include "app/frame/frame.hpp"
 #include "app/ui/ui_types.hpp"
@@ -136,6 +139,24 @@ private:
     bool ensureOitTargets();
     void ensureAcquireSemaphores();
     void handleResize();
+    // The 3D view's size: the swapchain's times the player's resolution scale
+    // (VF_RENDER_SCALE overrides it for benches and tests).
+    VkExtent2D offscreenExtent() const;
+    // Rebuild the view's targets if the wanted size changed; between frames only.
+    void applyResolutionScale();
+    // The loading screen (frame/loading.cpp), shown during initVulkan. All three
+    // do nothing for runs nobody watches.
+    void beginLoadingScreen();
+    void showLoading(const char* what, float done); // one frame of it
+    // Run `work` (no Vulkan) on a worker thread, redrawing until it is done.
+    bool loadInBackground(const char* what, float from, float to,
+                          const std::function<bool()>& work);
+    void endLoadingScreen();
+    void shutdownImGui();
+    VkFence m_loadingFence = VK_NULL_HANDLE; // set while the screen is up
+    std::string m_loadingStep;
+    float m_resolutionScale = vf::game::kDefaultResolutionScale;
+    float m_appliedResolutionScale = vf::game::kDefaultResolutionScale;
     void drawHud();
     // The single editor panel: one docked left sidebar (icon rail + content
     // pane + status footer). Each section is its own method so the sidebar
@@ -151,11 +172,13 @@ private:
     // thumbnail grid, a name filter and the selection callback.
     void drawTexturePickerModal(bool& textureChanged, bool& cardChanged);
     void drawPanelMesh();
+#ifndef VF_GAME_ONLY
     void drawPanelAI();
     // Decode a screenshot (PPM from vf_mcp render_shot, or PNG) into a cached
     // Vulkan image + ImGui descriptor for the AI tool cards. Returned texture
     // lives as long as the App; pass width/height for aspect-ratio layout.
     ImTextureID aiScreenshotTexture(const std::string& path, int* w, int* h);
+#endif
     // Rebuild the ImGui font atlas + style at m_uiFontScale (0.8..2.0) for
     // high-resolution displays; called from initImGui and from the manifest
     // UI-settings applier BETWEEN frames (never while a command buffer records).
@@ -547,6 +570,10 @@ private:
     glm::vec4 m_foliageRegion = glm::vec4(1e30f, 1e30f, -1e30f, -1e30f);
     // The last uploaded card set. Kept so a stroke can splice just its region.
     std::vector<vf::voxel::GrassCard> m_grassCardsCache;
+    // Whether the cards were last built with the grass switch (render flag
+    // bit 13) on. The frame loop rebuilds when the two disagree: the fur pass
+    // draws whatever cards it holds.
+    bool m_grassCardsOn = false;
     // The materials that grow a coat. 21 is `fleece`.
     std::vector<uint8_t> m_furMaterials { 21 };
     // Grow the cards with the current parameters and upload them. The cards
@@ -1042,9 +1069,11 @@ private:
                                      std::string(vf::voxel::EditableWorld::kRaiseFileName),
                                      std::string(vf::voxel::EditableWorld::kRaiseLayerName),
                                      std::string("raise") };
+#ifndef VF_GAME_ONLY
     vf::ai::ChatUi m_chatUi;
     struct AiShot { std::string path; vf::Image3D img {}; ImTextureID id = 0; int w = 0, h = 0; };
     std::vector<AiShot> m_aiShots; // screenshot thumbnails for the AI panel
+#endif
     float m_uiFontScale = 2.0f;     // ImGui text/style scale from world.json "ui"
     ImGuiStyle m_uiBaseStyle {};    // captured once before any scaling
     vf::voxel::PickHit m_hoverHit;
@@ -1071,7 +1100,9 @@ private:
     glm::vec4 m_depthTint {0.f}; // rgb = the volume's own tint colour
     bool m_lmbWasDown = false;
     bool m_ctrlWasDown = false;
+#ifndef VF_GAME_ONLY
     bool m_chatInitialized = false;
+#endif
 
     // The single docked left sidebar. m_panel is which rail section fills the
     // content pane; m_sidebarCollapsed shrinks the sidebar to the icon rail
@@ -1360,10 +1391,12 @@ private:
     glm::vec3 storeNormalAt(const glm::ivec3& v);
 public:
     void requestWorldReload() { m_pendingWorldReload = true; }
+#ifndef VF_GAME_ONLY
     // Execute queued vf_mcp intents between frames. Stamp intents run through
     // applyEditLive() — the SAME path the GUI brush uses — so undo, surfel /
     // SVO patches, height-texture and water follow without a second truth.
     void consumeMcpIntents();
+#endif
 
     // ---- game mode (game/*.cpp) --------------------------------------------
     GameRuntime m_game;
@@ -1387,6 +1420,7 @@ public:
     // Android-only input adapters (game/game_touch.cpp, ui/touch_input.cpp).
     GameKeys gameTouchKeys();
     void feedTouchToImGui();
+    void drawTouchControls();
     // Going to the background: pause, save and go quiet; and back again.
     void gameSuspend(bool suspend);
 #endif
