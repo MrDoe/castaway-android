@@ -43,9 +43,10 @@ resolution. Lower is faster and blurrier. The default is 1 on a computer and 0.2
 on a phone. It takes effect when you let go of the slider, and the quality presets
 leave it alone. `VF_RENDER_SCALE` (0.2 to 1) overrides it for one run.
 
-**Grass and leaves** draws the ground grass cards. On a phone it also switches the
-near-field virtual blades and leaf tufts, which cost a lot there: on the Adreno
-810 switching it on takes a meadow view from about 24 to 10 frames a second.
+**Grass and leaves** draws the ground grass cards, the near-field virtual blades
+and the leaf tufts. The blades and tufts trace rays for every grass and leaf
+pixel: on the Adreno 810 switching it on takes a meadow view from about 24 to 10
+frames a second.
 
 **Surfel size** (0.5 to 2) grows or shrinks the surfel disks of the *Surfels* and
 *3DGS* renderers: small is crisper but can leave gaps, large is softer. **Animal
