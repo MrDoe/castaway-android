@@ -477,9 +477,10 @@ add_test(NAME game
 add_test(NAME gpu_selftest
     COMMAND $<TARGET_FILE:voxelforge> --selftest --width 640 --height 360)
 # A headless run may otherwise rewrite a real live-edit overlay (gitignored, so
-# the loss leaves no trace).
+# the loss leaves no trace). The scenery is pinned: the coverage bounds do not
+# hold for every world, and the default follows whatever was played last.
 set_tests_properties(gpu_selftest PROPERTIES
-    ENVIRONMENT "VF_NO_OVERLAY=1;VF_OVERLAY_PATH=${CMAKE_CURRENT_BINARY_DIR}/gpu_selftest_runtime_edits.vxw")
+    ENVIRONMENT "VF_SCENERY=LakesideHamlet;VF_NO_OVERLAY=1;VF_OVERLAY_PATH=${CMAKE_CURRENT_BINARY_DIR}/gpu_selftest_runtime_edits.vxw")
 set_tests_properties(android_pack PROPERTIES SKIP_RETURN_CODE 77)
 add_custom_target(check
     COMMAND ${CMAKE_CTEST_COMMAND} --test-dir ${CMAKE_BINARY_DIR} --output-on-failure
