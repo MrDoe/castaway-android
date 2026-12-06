@@ -268,6 +268,16 @@ struct WindTuning {
 };
 WindTuning loadWindTuning(const std::string& path);
 
+// Leaf cards of a scenery's trees: "treeCards": { "file": "tree_cards.bin",
+// "cards": ["leaves_broad", "palm_frond"] }. The file holds one 64-byte card
+// per leaf spray (voxel::GrassCard, written by a scenery's tree tool); `cards`
+// names the library pictures it uses, so that they are loaded. Absent = none.
+struct TreeCardTable {
+    std::string file;
+    std::vector<std::string> cards;
+};
+TreeCardTable loadTreeCardTable(const std::string& path);
+
 // The materials that grow a fur coat on micro objects: "furMaterials": [21, 31].
 // Ids outside the palette are dropped. Empty = the engine's own list.
 std::vector<uint8_t> loadFurMaterials(const std::string& path);
@@ -297,6 +307,7 @@ struct UiSettings {
     float taa = kUiAbsent, volFog = kUiAbsent, motionBlur = kUiAbsent;
     float dof = kUiAbsent, linearFx = kUiAbsent, autoExposure = kUiAbsent;
     float exposure = kUiAbsent, tonemapLook = kUiAbsent;
+    float skyHdrGain = kUiAbsent; // background-hit HDR multiplier (post pass)
     float ssaoStrength = kUiAbsent, ssaoRadius = kUiAbsent;
     float ssaoBlur = kUiAbsent, ssaoDebug = kUiAbsent;
     float splatRadius = kUiAbsent, edgeBlend = kUiAbsent;

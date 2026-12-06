@@ -1,4 +1,5 @@
 #include "render/texture_atlas.hpp"
+#include "voxel/grass_cards.hpp"
 #include "voxel/common.hpp"
 #include "voxel/heightmap.hpp"
 #include "voxel/scenery.hpp"
@@ -217,6 +218,44 @@ bool TexAtlas::load(const Context& ctx, const std::string& manifestPath)
                              "(texture on material {})", r.file, r.layer, r.mat);
             }
             m_cardLayer[r.mat] = r.layer;
+            // the meadow sheet's companion rides along: its cards mix both
+            if (r.layer == voxel::kMeadowSheetLayer)
+                for (const auto& c : lib) {
+                    std::vector<uint8_t> raw;
+                    int cw = 0, ch = 0;
+                    if (voxel::isPlantSheetCompanion(c.layer) && !c.file.empty() &&
+                        voxel::loadPngRGBA8(cardDir + c.file, raw, cw, ch)) {
+                        resample(raw, cw, ch, layers[size_t(c.layer)]);
+                        spdlog::info("texture atlas: foliage card '{}' -> layer {}", c.file, c.layer);
+                    }
+                }
+        }
+    }
+
+    // The pictures of the trees' leaf cards belong to no ground material: the
+    // cards name their atlas layer themselves ("treeCards" in world.json).
+    if (!disabled) {
+        const voxel::worldfile::TreeCardTable trees =
+            voxel::worldfile::loadTreeCardTable(manifestPath);
+        if (!trees.cards.empty()) {
+            const std::string cardsJson =
+                voxel::scenery::resolveShared(dir + "/", "textures/cards/cards.json");
+            const std::string cardDir = cardsJson.substr(0, cardsJson.find_last_of("/\\") + 1);
+            std::vector<vf::voxel::worldfile::CardLibEntry> lib;
+            vf::voxel::worldfile::loadCardLibraryFull(cardsJson, lib);
+            for (const std::string& name : trees.cards)
+                for (const auto& c : lib) {
+                    if (c.name != name || c.layer < 0 || c.layer >= int(kLayers) || c.file.empty())
+                        continue;
+                    std::vector<uint8_t> raw;
+                    int cw = 0, ch = 0;
+                    if (!voxel::loadPngRGBA8(cardDir + c.file, raw, cw, ch)) {
+                        spdlog::warn("texture atlas: tree card '{}' missing", c.file);
+                        continue;
+                    }
+                    resample(raw, cw, ch, layers[size_t(c.layer)]);
+                    spdlog::info("texture atlas: tree card '{}' -> layer {}", c.file, c.layer);
+                }
         }
     }
 
@@ -351,7 +390,7 @@ bool TexAtlas::load(const Context& ctx, const std::string& manifestPath)
                         VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                         VK_PIPELINE_STAGE_2_NONE, VK_ACCESS_2_NONE,
                         VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                        kLayers);
+                        kLayers, m_mips);
         for (uint32_t m = 0; m < kLayers; ++m) {
             VkBufferImageCopy c {};
             c.bufferOffset = VkDeviceSize(m) * VkDeviceSize(layerBytes);
@@ -364,6 +403,13 @@ bool TexAtlas::load(const Context& ctx, const std::string& manifestPath)
         uint32_t w = kTexSize;
         for (uint32_t mip = 1; mip < m_mips; ++mip) {
             const uint32_t nw = std::max(w >> 1, 1u);
+            // the level above, once written, is this blit's source
+            transitionImage(cmd, m_image.img, VK_IMAGE_ASPECT_COLOR_BIT,
+                            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                            VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                            VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT,
+                            kLayers, 1, mip - 1);
             for (uint32_t m = 0; m < kLayers; ++m) {
                 VkImageBlit bl {};
                 bl.srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, mip - 1, m, 1 };
@@ -372,18 +418,24 @@ bool TexAtlas::load(const Context& ctx, const std::string& manifestPath)
                 bl.dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, mip, m, 1 };
                 bl.dstOffsets[0] = { 0, 0, 0 };
                 bl.dstOffsets[1] = { int(nw), int(nw), 1 };
-                vkCmdBlitImage(cmd, m_image.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                vkCmdBlitImage(cmd, m_image.img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                                m_image.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bl,
                                VK_FILTER_LINEAR);
             }
             w = nw;
         }
-        transitionImage(cmd, m_image.img, VK_IMAGE_ASPECT_COLOR_BIT,
-                        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                        VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                        VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                        VK_ACCESS_2_SHADER_READ_BIT, kLayers);
+        // every level but the last was a blit source; the last never was
+        const auto toShader = [&](VkImageLayout from, uint32_t first, uint32_t count) {
+            transitionImage(cmd, m_image.img, VK_IMAGE_ASPECT_COLOR_BIT, from,
+                            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                            VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                            VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT |
+                                VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                            VK_ACCESS_2_SHADER_READ_BIT, kLayers, count, first);
+        };
+        if (m_mips > 1)
+            toShader(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, 0, m_mips - 1);
+        toShader(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, m_mips - 1, 1);
     });
     destroyBuffer(ctx, stagingBuf);
 

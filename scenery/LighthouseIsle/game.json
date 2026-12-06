@@ -5,11 +5,38 @@
   "title": "Castaway",
   "intro": "The storm put you ashore with nothing but your wet clothes. A ship passes this island tonight. The lighthouse stands dark on the eastern headland: if you can light it, they will see you.\n\nStart by searching the shore to the west.",
   "spawn": { "pos": [1.0, -0.3, -26.6], "yaw": 100 },
-  // The game starts in the evening; one game minute passes every 3 seconds and
-  // the night holds from 20:00.
-  "clock": { "start": "17:00", "stop": "20:00", "secondsPerMinute": 3 },
+  // The game starts in the morning; one game minute passes every 3 seconds. The
+  // day holds at dusk until the great lamp is lit, then night falls.
+  "clock": { "start": "07:00", "stop": "17:45", "night": "20:00", "secondsPerMinute": 3 },
+  // Stones for the well come off the rock (the volcano, material 35, and the light rocks 5 and 20):
+  // the pickaxe digs holes in it, and every third blow breaks a stone loose.
+  "quarry": { "mats": [35, 5, 20], "strikes": 3, "need": 12 },
+  // The well: a hole dug on grass until water shows, lined with those stones.
+  "well": { "ground": [0, 1, 8, 2], "sand": [3, 22, 7], "radius": 0.35, "stone": 35, "rings": 4, "voice": "well",
+            // the water lies deep: the bottle goes down on a rope
+            "needs": ["item:rope"],
+            "missing": "The water lies too deep to reach by hand. You need a rope to lower the bottle." },
+  // The axe chops logs at the block in the meadow beside the gravel path (tools/isle_micro.py).
+  "chop": { "ability": "chop", "strikes": 3, "need": 9,
+            "blocks": [ { "pos": [-8.0, 0.75, -18.2], "radius": 0.55 } ] },
+  // The fire pit beside it (tools/isle_campfire.py): three logs and the torch light it,
+  // one laying burns six minutes; corn is grilled at it (F).
+  "fire": { "pos": [-6.5, 0.95, -16.0], "radius": 1.0, "logs": 3, "burnMinutes": 6,
+            "needs": ["item:torch"],
+            "missing": "You have nothing to light it with. The torch from the barn would do.",
+            "region": "campfire" },
+  // The coconut palms by the south beach (tools/isle_trees.txt).
+  "climbables": [
+    { "base": [-6.5, 0.47, -21.0], "height": 6.0, "radius": 0.2 },
+    { "base": [4.0, 0.48, -20.5], "height": 5.6, "radius": 0.2 }
+  ],
+  // The cottage kitchen (tools/isle_kitchen.py).
+  "table": { "pos": [-15.25, 3.0, -4.75], "radius": 0.45 },
+  "barrel": { "pos": [-14.84, 2.9, -3.92], "radius": 0.4 },
+  // Thirst and hunger: real minutes of play (defaults 18, 25, then 20).
+  "needs": { "thirstVoice": "thirsty", "hungerVoice": "hungry" },
   "reach": 2.8,
-  "dig": { "diameter": 0.7 },
+  "dig": { "diameter": 0.7, "pickDiameter": 0.45, "animalRefusal": "I don't do things like that." },
   "surfaces": [
     { "mat": 0, "name": "turf", "sound": "grass", "diggable": true },
     { "mat": 1, "name": "turf", "sound": "grass", "diggable": true },
@@ -21,8 +48,9 @@
     { "mat": 4, "name": "gravel", "sound": "stone", "diggable": true },
     { "mat": 15, "name": "gravel", "sound": "stone", "diggable": true },
     { "mat": 23, "name": "gravel", "sound": "stone", "diggable": true },
-    { "mat": 5, "name": "stone", "sound": "stone" },
-    { "mat": 20, "name": "stone", "sound": "stone" },
+    { "mat": 5, "name": "rock", "sound": "stone", "hard": true },
+    { "mat": 20, "name": "rock", "sound": "stone", "hard": true },
+    { "mat": 35, "name": "volcanic rock", "sound": "stone", "hard": true },
     { "mat": 6, "name": "wood", "sound": "wood" },
     { "mat": 17, "name": "wood", "sound": "wood" },
     // the house, the barn and the upper house (tools/isle_buildings.py)
@@ -34,18 +62,47 @@
     { "mat": 41, "name": "wood", "sound": "wood" },
     { "mat": 42, "name": "wood", "sound": "wood" },
     { "mat": 43, "name": "wood", "sound": "wood" },
-    { "mat": 44, "name": "cloth", "sound": "grass" }
+    { "mat": 44, "name": "cloth", "sound": "grass" },
+    { "mat": 46, "name": "wood", "sound": "wood" },
+    { "mat": 47, "name": "wood", "sound": "wood" },
+    { "mat": 48, "name": "wood", "sound": "wood" },
+    { "mat": 49, "name": "wood", "sound": "wood" },
+    { "mat": 50, "name": "wood", "sound": "wood" },
+    { "mat": 51, "name": "wood", "sound": "wood" },
+    { "mat": 52, "name": "wood", "sound": "wood" },
+    { "mat": 53, "name": "stone", "sound": "stone" },
+    { "mat": 54, "name": "tiles", "sound": "stone" },
+    { "mat": 55, "name": "cloth", "sound": "grass" },
+    { "mat": 56, "name": "stone", "sound": "stone" }
   ],
   "props": [
     { "id": "backpack", "file": "micro/isle_backpack.vxw", "pos": [-23.1, 0.5, -17.2], "scale": 2, "yaw": 20 },
     { "id": "compass", "file": "micro/isle_compass.vxw", "pos": [-4.0, 2.05, -12.8], "scale": 2 },
-    { "id": "radio", "file": "micro/isle_radio.vxw", "pos": [-11.3, 2.38, -7.6], "scale": 2, "yaw": 180 },
-    { "id": "torch", "file": "micro/isle_torch.vxw", "pos": [-6.8, 2.5, -3.2], "scale": 2 },
+    // the keeper's cassette player (tools/isle_micro.py); the id stays "radio"
+    // so saved games keep their progress
+    { "id": "radio", "file": "micro/isle_cassette.vxw", "pos": [-15.8, 2.38, -7.6], "scale": 2, "yaw": 180 },
+    { "id": "torch", "file": "micro/isle_torch.vxw", "pos": [-7.85, 2.65, -2.6], "scale": 2 },
     { "id": "gascan", "file": "micro/isle_gascan.vxw", "pos": [6.0, -0.58, -26.62], "scale": 2, "tilt": 90 },
     { "id": "cog", "file": "micro/isle_cog.vxw", "pos": [25.2, 1.32, 12.0] },
-    { "id": "genkey", "file": "micro/isle_genkey.vxw", "pos": [13.4, -0.28, -24.95], "scale": 2, "yaw": 35 },
-    // on the desk in the bedroom above the barn (tools/isle_buildings.py)
-    { "id": "note", "file": "micro/isle_note.vxw", "pos": [-9.32, 7.9, -0.74], "yaw": 15 }
+    // nuts under the crowns of the two coconut palms
+    { "id": "coconut_a", "file": "micro/isle_coconuts.vxw", "pos": [-6.5, 6.02, -21.0] },
+    { "id": "coconut_b", "file": "micro/isle_coconuts.vxw", "pos": [4.0, 5.63, -20.5] },
+    // an empty bottle on the cottage table
+    { "id": "bottle", "file": "micro/isle_bottle.vxw", "pos": [-14.85, 2.99, -5.2], "scale": 1.3 },
+    // a coil of rope by the old rowboat on the south beach
+    { "id": "rope", "file": "micro/isle_rope.vxw", "pos": [-9.9, 0.52, -22.2], "scale": 2.5, "yaw": 40 },
+    // the open meadow beside the gravel path: a chopping block (no item: it stays) and the axe beside it
+    { "id": "chopblock", "file": "micro/isle_chopblock.vxw", "pos": [-8.0, 0.5, -18.2], "scale": 1.3, "yaw": 20 },
+    { "id": "axe", "file": "micro/isle_axe.vxw", "pos": [-7.1, 0.5, -18.6], "scale": 1.6, "yaw": 150 },
+    // two corn plants by the fire pit; the cobs grow back
+    { "id": "corn_a", "file": "micro/isle_corn.vxw", "pos": [-5.0, 1.0, -15.0], "scale": 1.4, "yaw": 15 },
+    { "id": "corn_b", "file": "micro/isle_corn.vxw", "pos": [-4.8, 0.7, -16.6], "scale": 1.4, "yaw": 200 },
+    // the keeper's pickaxe, at the foot of the volcano
+    { "id": "pickaxe", "file": "micro/isle_pickaxe.vxw", "pos": [-4.0, 2.32, 4.8], "scale": 1.5, "yaw": 25 },
+    // on the sea chest in the bedroom above the barn
+    { "id": "genkey", "file": "micro/isle_genkey.vxw", "pos": [-7.07, 10.35, -0.73], "scale": 1.25, "yaw": 90 },
+    // on the desk in the bedroom above the barn (tools/isle_barn.py)
+    { "id": "note", "file": "micro/isle_note.vxw", "pos": [-5.77, 10.65, -2.97], "yaw": 105 }
   ],
   // The wind pump powers the island through the dynamo in the generator house.
   // Until its cog is fitted the wheel is broken and still, and every lamp is
@@ -54,7 +111,10 @@
     { "layer": "isle_windmill_rotor", "runsWhen": "done:windmill",
       "brokenFile": "micro/isle_windmill_rotor_broken.vxw" },
     { "layer": "isle_lamp", "runsWhen": "done:windmill", "brokenFile": "micro/isle_lamp_off.vxw" },
-    { "layer": "isle_lamp_barn", "runsWhen": "done:windmill", "brokenFile": "micro/isle_lamp_barn_off.vxw" },
+    { "layer": "isle_lamp_barn", "runsWhen": "done:windmill", "brokenFile": "micro/isle_barn_lantern_front_off.vxw" },
+    { "layer": "isle_lamp_back", "runsWhen": "done:windmill", "brokenFile": "micro/isle_barn_lantern_back_off.vxw" },
+    { "layer": "isle_lamp_room", "runsWhen": "done:windmill", "brokenFile": "micro/isle_barn_lantern_room_off.vxw" },
+    { "layer": "isle_lamp_hall", "runsWhen": "done:windmill", "brokenFile": "micro/isle_barn_lantern_hall_off.vxw" },
     { "layer": "isle_lamp_jetty", "runsWhen": "done:windmill", "brokenFile": "micro/isle_lamp_jetty_off.vxw" },
     { "layer": "isle_genhouse_door", "runsWhen": "done:genhouse_door",
       "brokenFile": "micro/isle_genhouse_door_closed.vxw" },
@@ -66,7 +126,7 @@
     {
       "id": "backpack", "prop": "backpack", "voice": "backpack", "name": "Backpack",
       "prompt": "Pick up your backpack",
-      "grants": ["dig"],
+      "grants": ["dig"], "tool": "dig", "toolName": "Spade", "held": "micro/isle_hold_spade.vxw",
       "message": "Your backpack washed ashore too. The folding spade is still strapped to it (hold the left mouse button to dig)."
     },
     {
@@ -78,7 +138,7 @@
     {
       "id": "torch", "prop": "torch", "voice": "torch", "name": "Torch",
       "prompt": "Take the torch",
-      "grants": ["torch"],
+      "grants": ["torch"], "held": "micro/isle_hold_torch.vxw",
       "message": "A torch with a little life left. Press L to light it."
     },
     {
@@ -98,24 +158,70 @@
       "effects": [ { "sound": "key" }, { "voice": "genkey" } ]
     },
     {
+      "id": "pickaxe", "prop": "pickaxe", "voice": "pickaxe", "name": "Pickaxe",
+      "prompt": "Take the pickaxe",
+      "grants": ["pick"], "tool": "pick", "toolName": "Pickaxe", "held": "micro/isle_hold_pick.vxw",
+      "message": "A keeper's pickaxe. It digs into rock and breaks stones loose (hold the left mouse button; 1-9 or the wheel changes the tool in your hand)."
+    },
+    {
+      "id": "bottle", "prop": "bottle", "voice": "bottle", "name": "Bottle",
+      "prompt": "Take the bottle",
+      "message": "An empty bottle with a cork. Lower it into a well on a rope, then drink with Q."
+    },
+    {
+      "id": "rope", "prop": "rope", "name": "Rope",
+      "prompt": "Take the rope",
+      "message": "A coil of stout hemp rope, left by the old boat. Long enough to lower a bottle down a well."
+    },
+    {
+      "id": "axe", "prop": "axe", "name": "Axe",
+      "prompt": "Take the axe",
+      "grants": ["chop"], "tool": "chop", "toolName": "Axe", "held": "micro/isle_hold_axe.vxw",
+      "message": "A felling axe. Hold the left mouse button at the chopping block to split logs."
+    },
+    {
+      "id": "corn_a", "prop": "corn_a", "name": "Corn", "meal": true, "cook": true,
+      "prompt": "Pick a corn cob",
+      "message": "A ripe cob of corn. Grill it over a fire (F at the fire).",
+      "eat": "You grill the corn over the fire and eat it, sweet and smoky."
+    },
+    {
+      "id": "corn_b", "prop": "corn_b", "name": "Corn", "meal": true, "cook": true,
+      "prompt": "Pick a corn cob",
+      "message": "A ripe cob of corn. Grill it over a fire (F at the fire).",
+      "eat": "You grill the corn over the fire and eat it, sweet and smoky."
+    },
+    {
+      "id": "coconut_a", "prop": "coconut_a", "voice": "coconut", "name": "Coconut", "meal": true,
+      "prompt": "Pick a coconut",
+      "message": "A heavy green coconut. Down on the ground, break it open with the pickaxe (F).",
+      "eat": "You split the coconut with the pickaxe and eat it."
+    },
+    {
+      "id": "coconut_b", "prop": "coconut_b", "voice": "coconut", "name": "Coconut", "meal": true,
+      "prompt": "Pick a coconut",
+      "message": "A heavy green coconut. Down on the ground, break it open with the pickaxe (F).",
+      "eat": "You split the coconut with the pickaxe and eat it."
+    },
+    {
       "id": "note", "prop": "note", "voice": "note", "name": "The keeper's note",
       "prompt": "Read the note",
       "message": "The keeper's note: the drive cog lies above the north-east shore.",
-      "note": "Whoever finds this: if the wind wheel stands still, that is my doing. The drive cog had cracked a tooth, so I took it out to file it where the evening light lasts longest, above the north-east shore. Then the storm broke and the sea came over the point. I ran for the boat and left the cog in the grass by the big tree there. Fit it back into the dynamo and the island has power again. The generator house is locked; my spare key lies by the driftwood on the south-east beach.   - E., lighthouse keeper"
+      "note": "Whoever finds this: if the wind wheel stands still, that is my doing. The drive cog had cracked a tooth, so I took it out to file it where the evening light lasts longest, above the north-east shore. Then the storm broke and the sea came over the point. I ran for the boat and left the cog in the grass by the big tree there. Fit it back into the dynamo and the island has power again. The generator house is locked; I hid my spare key here in the bedroom.   - E., lighthouse keeper"
     }
   ],
   "interactables": [
     {
-      "id": "radio", "pos": [-11.3, 2.55, -7.6], "radius": 0.35,
-      "prompt": "Switch on the radio",
+      "id": "radio", "pos": [-15.8, 2.55, -7.6], "radius": 0.35,
+      "prompt": "Play the cassette",
       "needs": ["done:windmill"],
       "missingVoice": "radio_dead",
-      "missing": "The radio stays dead. There is no power on the island.",
+      "missing": "The cassette player stays silent. There is no power on the island.",
       "effects": [
-        { "sound": "radio" },
+        { "sound": "click" },
         { "voice": "radio" },
         { "voice": "radio_reply" },
-        { "message": "\"...this is the supply ship off your island. We pass at nightfall. Light the great lamp and we will see you. It needs petrol for the starter: the keeper buried a can on the south beach, east of the jetty, under a red cross...\"" }
+        { "message": "The keeper's voice on the tape: \"For emergencies, I keep a spare can of fuel buried on the south beach, east of the jetty, under a red cross. The great lamp needs it to start.\"" }
       ]
     },
     {
@@ -123,7 +229,7 @@
       "prompt": "Unlock the generator house",
       "needs": ["item:genkey"],
       "missingVoice": "door_locked",
-      "missing": "Locked. A brass plate reads: SPARE KEY BY THE DRIFTWOOD, SOUTH-EAST BEACH.",
+      "missing": "Locked. A brass plate reads: SPARE KEY WHERE THE KEEPER SLEEPS, ABOVE THE BARN.",
       "effects": [
         { "sound": "unlock" },
         { "sound": "door" },
@@ -148,7 +254,7 @@
       ]
     },
     {
-      "id": "generator", "pos": [26.2, 16.25, -3.78], "radius": 0.8,
+      "id": "generator", "pos": [26.32, 16.25, -3.94], "radius": 0.8, "dusk": true,
       "prompt": "Start the great lamp",
       "needs": ["item:gascan", "done:windmill"],
       "missingVoice": "lamp_missing",
@@ -168,13 +274,15 @@
   // until the game lights them. The great lamp and the stairwell lanterns take
   // their positions from tools/isle_nature.py lighthouse_info().
   "regions": [
-    { "id": "barn_lamp", "min": [-6.0, 3.2, -5.0], "max": [-5.8, 3.4, -4.8], "lit": 10, "unlit": 16 },
-    { "id": "attic_lamp", "min": [-8.75, 8.48, -3.65], "max": [-8.45, 8.74, -3.35], "lit": 10, "unlit": 16 },
-    { "id": "house_lamp", "min": [-13.7, 3.9, -6.1], "max": [-13.5, 4.1, -5.9], "lit": 10, "unlit": 16 },
+    // the fire pit's flames (tools/isle_campfire.py): glowing while it burns, charred sticks after
+    { "id": "campfire", "min": [-7.0, 0.5, -16.5], "max": [-6.0, 1.7, -15.5], "lit": 10, "unlit": 17 },
+    { "id": "barn_lamp", "min": [-8.35, 4.75, -2.35], "max": [-8.15, 4.95, -2.05], "lit": 56, "unlit": 16 },
+    { "id": "attic_lamp", "min": [-10.6, 6.7, -0.5], "max": [-10.4, 6.9, -0.4], "lit": 56, "unlit": 16 },
+    { "id": "house_lamp", "min": [-18.2, 3.9, -6.1], "max": [-18.0, 4.1, -5.9], "lit": 10, "unlit": 16 },
     { "id": "beacon", "min": [26.63, 16.7, -5.37], "max": [27.47, 17.7, -4.53], "lit": 10, "unlit": 16 },
-    { "id": "stair_low", "min": [25.36, 7.2, -6.16], "max": [25.76, 7.5, -5.76], "lit": 10, "unlit": 16 },
-    { "id": "stair_mid", "min": [27.95, 10.8, -6.17], "max": [28.35, 11.1, -5.77], "lit": 10, "unlit": 16 },
-    { "id": "stair_top", "min": [27.5, 14.4, -4.02], "max": [27.9, 14.7, -3.62], "lit": 10, "unlit": 16 },
+    { "id": "stair_low", "min": [25.15, 7.2, -6.31], "max": [25.55, 7.5, -5.91], "lit": 10, "unlit": 16 },
+    { "id": "stair_mid", "min": [28.17, 10.8, -6.37], "max": [28.57, 11.1, -5.97], "lit": 10, "unlit": 16 },
+    { "id": "stair_top", "min": [27.67, 14.4, -3.73], "max": [28.07, 14.7, -3.33], "lit": 10, "unlit": 16 },
     // the generator house (tools/isle_genhouse.py)
     { "id": "genhouse_lamp", "min": [13.0, 4.62, -5.38], "max": [13.3, 4.98, -5.02], "lit": 10, "unlit": 16 },
     { "id": "genhouse_lantern", "min": [14.82, 4.12, -4.42], "max": [15.02, 4.48, -4.14], "lit": 10, "unlit": 16 },
@@ -205,6 +313,8 @@
       "key": ["audio/sfx/key.flac"],
       "unlock": ["audio/sfx/unlock.flac"],
       "door": ["audio/sfx/door.flac"],
+      "barn_open": ["audio/sfx/barn_open.flac"],
+      "barn_shut": ["audio/sfx/barn_shut.flac"],
       "cog_fit": ["audio/sfx/cog_fit.flac"],
       "click": ["audio/sfx/click.flac"],
       "creak": ["audio/sfx/creak_1.flac", "audio/sfx/creak_2.flac", "audio/sfx/creak_3.flac"],
@@ -215,6 +325,12 @@
     },
     "voices": {
       "backpack": "audio/voice/backpack.mp3",
+      "thirsty": "audio/voice/thirsty.mp3",
+      "hungry": "audio/voice/hungry.mp3",
+      "pickaxe": "audio/voice/pickaxe.mp3",
+      "bottle": "audio/voice/bottle.mp3",
+      "coconut": "audio/voice/coconut.mp3",
+      "well": "audio/voice/well.mp3",
       "cog": "audio/voice/cog.mp3",
       "compass": "audio/voice/compass.mp3",
       "door_locked": "audio/voice/door_locked.mp3",
@@ -243,19 +359,30 @@
       {"layer": "isle_gull_3", "sound": "gull", "every": [8, 30], "near": 6, "far": 55, "gain": 0.7},
       {"layer": "isle_gull_4", "sound": "gull", "every": [8, 30], "near": 6, "far": 55, "gain": 0.7},
       {"layer": "isle_gull_5", "sound": "gull", "every": [8, 30], "near": 6, "far": 55, "gain": 0.7},
+      {"pos": [-6.5, 1.1, -16.0], "sound": "crackle", "loop": true, "near": 1.5, "far": 16, "gain": 0.6, "when": "fire:lit"},
       {"pos": [12.5, 6.0, -5.2], "sound": "creak", "every": [1.6, 3.4], "near": 3, "far": 24, "gain": 0.6, "when": "done:windmill"}
     ]
   },
   "objectives": [
     { "text": "Your things must have washed up too. Search the shore to the west.", "until": "item:backpack", "marker": [-23.1, 0.5, -17.2] },
+    // first the day's needs: water, then food
+    { "text": "You are thirsty. Dig a well on the grass, not on the beach: dig until water shows. Low ground is nearer the water.", "until": "done:wellsite" },
+    { "text": "The well needs a stone wall. Find the keeper's pickaxe at the foot of the volcano.", "until": "item:pickaxe", "marker": [-4.0, 2.4, 4.8] },
+    { "text": "Break twelve stones loose from the volcano's rock.", "until": "done:stones", "marker": [-6.0, 3.5, 8.5] },
+    { "text": "Go back to your hole and lay the stones into a wall.", "until": "done:well" },
+    { "text": "Find something to carry water in. Someone cooked in the cottage.", "until": "item:bottle", "marker": [-14.85, 3.1, -5.2] },
+    { "text": "The water lies deep. Find a rope to lower the bottle: a boat lies on the south beach.", "until": "item:rope", "marker": [-9.9, 0.8, -22.2] },
+    { "text": "Lower the bottle into your well and drink (Q).", "until": "done:drink" },
+    { "text": "You are hungry. Climb a coconut palm by the south beach and pick a nut (or pick corn by the cottage and grill it over a fire).", "until": "done:picked", "marker": [-6.5, 6.0, -21.0] },
+    { "text": "Eat it: break the coconut open with the pickaxe (F), or grill the corn at a fire (F).", "until": "done:eat" },
     { "text": "Follow the gravel path inland.", "until": "item:compass", "marker": [-4.0, 2.0, -12.8] },
-    { "text": "It will be dark soon. Search the barn for a light.", "until": "item:torch", "marker": [-8.5, 2.5, -6.0] },
+    { "text": "You will want a light for tonight. Search the barn.", "until": "item:torch", "marker": [-8.5, 2.5, -6.0] },
     { "text": "Someone slept above the barn. Look upstairs.", "until": "item:note", "marker": [-7.4, 3.0, -5.0] },
-    { "text": "Find the generator house key by the driftwood on the south-east beach.", "until": "item:genkey", "marker": [13.4, -0.25, -24.95] },
+    { "text": "The keeper hid the generator house key somewhere in the bedroom above the barn.", "until": "item:genkey", "marker": [-8.4, 7.6, -2.2] },
     { "text": "Find the windmill's drive cog above the north-east shore.", "until": "item:cog", "marker": [25.2, 1.32, 12.0] },
     { "text": "Unlock the generator house beside the windmill.", "until": "done:genhouse_door", "marker": [14.9, 3.5, -5.2] },
     { "text": "Fit the cog into the dynamo to bring back the power.", "until": "done:windmill", "marker": [12.5, 3.4, -5.2] },
-    { "text": "The power is back. Try the radio in the cottage.", "until": "done:radio", "marker": [-11.8, 2.4, -9.0] },
+    { "text": "The power is back. Play the cassette in the cottage.", "until": "done:radio", "marker": [-11.8, 2.4, -9.0] },
     { "text": "Dig up the petrol under the red cross on the south beach.", "until": "item:gascan", "marker": [6.0, -0.2, -26.45] },
     { "text": "Climb the lighthouse and start the great lamp.", "until": "done:generator", "marker": [27.05, 16.3, -4.0] }
   ]

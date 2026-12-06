@@ -1039,6 +1039,56 @@ std::vector<uint8_t> loadFurMaterials(const std::string& path)
     return out;
 }
 
+TreeCardTable loadTreeCardTable(const std::string& path)
+{
+    TreeCardTable out;
+    std::FILE* f = std::fopen(path.c_str(), "rb");
+    if (!f)
+        return out;
+    std::string text;
+    char buf[4096];
+    size_t n;
+    while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0)
+        text.append(buf, n);
+    std::fclose(f);
+
+    Json j{ text };
+    if (!j.eat('{'))
+        return out;
+    while (!j.peek('}') && j.i < text.size()) {
+        std::string key;
+        if (!j.str(key) || !j.eat(':'))
+            break;
+        if (key == "treeCards" && j.eat('{')) {
+            while (!j.peek('}') && j.i < text.size()) {
+                std::string k;
+                if (!j.str(k) || !j.eat(':'))
+                    return out;
+                if (k == "file") {
+                    j.str(out.file);
+                } else if (k == "cards" && j.eat('[')) {
+                    std::string name;
+                    while (j.str(name)) {
+                        out.cards.push_back(name);
+                        if (!j.eat(','))
+                            break;
+                    }
+                    j.eat(']');
+                } else {
+                    j.skipValue();
+                }
+                if (!j.eat(','))
+                    break;
+            }
+            break;
+        }
+        j.skipValue();
+        if (!j.eat(','))
+            break;
+    }
+    return out;
+}
+
 WindTuning loadWindTuning(const std::string& path)
 {
     WindTuning out;
@@ -1811,6 +1861,7 @@ std::string uiSettingsToJson(const UiSettings& u)
     uiNum(b, "autoExposure", u.autoExposure);
     uiNum(b, "exposure", u.exposure);
     uiNum(b, "tonemapLook", u.tonemapLook);
+    uiNum(b, "skyHdrGain", u.skyHdrGain);
     uiNum(b, "ssaoStrength", u.ssaoStrength);
     uiNum(b, "ssaoRadius", u.ssaoRadius);
     uiNum(b, "ssaoBlur", u.ssaoBlur);
@@ -1923,6 +1974,7 @@ bool loadUiManifest(const std::string& path, UiSettings& out)
             field("motionBlur", out.motionBlur) || field("dof", out.dof) ||
             field("linearFx", out.linearFx) || field("autoExposure", out.autoExposure) ||
             field("exposure", out.exposure) || field("tonemapLook", out.tonemapLook) ||
+            field("skyHdrGain", out.skyHdrGain) ||
             field("ssaoStrength", out.ssaoStrength) || field("ssaoRadius", out.ssaoRadius) ||
             field("ssaoBlur", out.ssaoBlur) || field("ssaoDebug", out.ssaoDebug) ||
             field("splatRadius", out.splatRadius) || field("edgeBlend", out.edgeBlend) ||
@@ -1978,6 +2030,7 @@ bool mergeUiManifest(const std::string& path, const UiSettings& patch)
     num(patch.motionBlur, cur.motionBlur); num(patch.dof, cur.dof);
     num(patch.linearFx, cur.linearFx); num(patch.autoExposure, cur.autoExposure);
     num(patch.exposure, cur.exposure); num(patch.tonemapLook, cur.tonemapLook);
+    num(patch.skyHdrGain, cur.skyHdrGain);
     num(patch.ssaoStrength, cur.ssaoStrength); num(patch.ssaoRadius, cur.ssaoRadius);
     num(patch.ssaoBlur, cur.ssaoBlur); num(patch.ssaoDebug, cur.ssaoDebug);
     num(patch.splatRadius, cur.splatRadius); num(patch.edgeBlend, cur.edgeBlend);

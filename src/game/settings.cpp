@@ -51,7 +51,7 @@ constexpr Volume kVolumes[] = {
 };
 
 constexpr Renderer kRenderers[] = { Renderer::Surfels, Renderer::Voxels,
-                                    Renderer::Gaussians };
+                                    Renderer::Gaussians, Renderer::Hybrid };
 
 } // namespace
 
@@ -61,6 +61,7 @@ const char* rendererName(Renderer r)
     case Renderer::Surfels: return "surfels";
     case Renderer::Voxels: return "voxels";
     case Renderer::Gaussians: return "3dgs";
+    case Renderer::Hybrid: return "hybrid";
     }
     return "surfels";
 }
@@ -103,6 +104,16 @@ bool Settings::setRenderer(const std::string& name)
     return false;
 }
 
+bool Settings::setMusicTrack(const std::string& name)
+{
+    for (const char* known : { "auto", "title", "explore", "win" })
+        if (name == known) {
+            musicTrack = name;
+            return true;
+        }
+    return false;
+}
+
 void Settings::apply(Preset p)
 {
     const bool medium = p != Preset::Low, high = p == Preset::High;
@@ -136,6 +147,7 @@ std::string Settings::toJson() const
     for (const Switch& s : kSwitches)
         root.set(s.name, Json::makeBool(this->*s.field));
     root.set("renderer", Json::makeString(rendererName(renderer)));
+    root.set("musicTrack", Json::makeString(musicTrack));
     root.set("resolutionScale", Json::makeNumber(resolutionScale));
     root.set("timeOfDay", Json::makeNumber(timeOfDay));
     root.set("splatSize", Json::makeNumber(splatSize));
@@ -159,6 +171,8 @@ bool Settings::fromJson(const std::string& text)
             this->*s.field = v->boolean(this->*s.field);
     if (const Json* v = root.find("renderer"))
         setRenderer(v->str());
+    if (const Json* v = root.find("musicTrack"))
+        setMusicTrack(v->str());
     if (const Json* v = root.find("resolutionScale"))
         resolutionScale = std::clamp(float(v->num(resolutionScale)), kMinResolutionScale,
                                      kMaxResolutionScale);

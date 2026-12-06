@@ -42,15 +42,18 @@ int App::recordInteractiveFrame(FrameSync& fr, const FrameInputs& fx)
     const bool headlessRun = fx.headlessRun;
     if (getenv("VF_TRACE")) fprintf(stderr, "[f%llu] pre-acquire\n", (unsigned long long)m_frameIdx);
     uint32_t imgIdx = 0;
-    // Dedicated acquire semaphore per swapchain image: avoids the
-    // NVIDIA/X11 present deadlock seen with per-frame-slot reuse.
+    // Acquire semaphores come from their own pool, not from the frame slot:
+    // that avoids the NVIDIA/X11 present deadlock seen with per-slot reuse.
+    // The pool is walked in order. (Picking by the previous image's index
+    // reused a semaphore still in use whenever that index came up again.)
     VkSemaphore acquireSem = !m_acquireSems.empty()
                                  ? m_acquireSems[m_nextAcquire % m_acquireSems.size()]
                                  : fr.imageAvailable;
     VkResult acq = vkAcquireNextImageKHR(m_ctx.device(), m_swapchain.handle(),
                                          UINT64_MAX, acquireSem, VK_NULL_HANDLE,
                                          &imgIdx);
-    m_nextAcquire = imgIdx; // its semaphore is reused when this image comes back
+    if (acq == VK_SUCCESS || acq == VK_SUBOPTIMAL_KHR)
+        ++m_nextAcquire; // this semaphore now has a wait coming; use the next one
     if (getenv("VF_TRACE")) fprintf(stderr, "[f%llu] acquired %u\n", (unsigned long long)m_frameIdx, imgIdx);
     // a persistent failure here skips the rest of the frame body every
     // iteration, so the app keeps running and keeps consuming input while
@@ -105,8 +108,9 @@ int App::recordInteractiveFrame(FrameSync& fr, const FrameInputs& fx)
     } else {
     // Dgs shares the splat raster's G-buffer + depth + culled draw list; it
     // then re-draws the surfels into the OIT targets and composites over HDR.
-    if (m_renderMode == RenderMode::Splats || m_renderMode == RenderMode::Dgs) {
+    if (m_renderMode != RenderMode::Svo) {
 
+        relightShadows(fr.cmd, push);
         vf::transitionImage(fr.cmd, m_hdr.img, VK_IMAGE_ASPECT_COLOR_BIT,
                             VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL,
                             VK_PIPELINE_STAGE_2_NONE, VK_ACCESS_2_NONE,
@@ -126,11 +130,11 @@ int App::recordInteractiveFrame(FrameSync& fr, const FrameInputs& fx)
                             VkImageAspectFlags(VK_IMAGE_ASPECT_DEPTH_BIT |
                                                VK_IMAGE_ASPECT_STENCIL_BIT),
                             VK_IMAGE_LAYOUT_UNDEFINED,
-                            VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+                            VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
                             VK_PIPELINE_STAGE_2_NONE, VK_ACCESS_2_NONE,
                             VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT,
                             VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
-        m_splatPass.setSoftRims(m_renderMode == RenderMode::Dgs &&
+        m_splatPass.setSoftRims(softRimMode(m_renderMode) &&
                                          vf::dgsEdges().support
                                      ? m_oitEdgeOpacity
                                      : 0.0f);
@@ -158,7 +162,7 @@ int App::recordInteractiveFrame(FrameSync& fr, const FrameInputs& fx)
     // targets, then composite into m_hdr with transmittance. The standard
     // record() above already filled the G-buffer + depth, which the FX chain
     // and micro overlay still read.
-    if (m_renderMode == RenderMode::Dgs && vf::dgsEdges().oit) {
+    if (softRimMode(m_renderMode) && vf::dgsEdges().oit) {
         const VkExtent2D shotExtent { m_offscreen.extent.width, m_offscreen.extent.height };
         auto toAtt = [&](VkImage img) {
             vf::transitionImage(fr.cmd, img, VK_IMAGE_ASPECT_COLOR_BIT,
@@ -314,11 +318,11 @@ int App::recordInteractiveFrame(FrameSync& fr, const FrameInputs& fx)
         profMark(2);
         if (m_autoExposure)
             m_expoPass.record(fr.cmd, uint32_t(push.a.z), uint32_t(push.a.w), push);
-        m_postPass.record(fr.cmd, push);
+        m_postPass.record(fr.cmd, push, m_skyHdrGain);
     } else {
         if (m_autoExposure)
             m_expoPass.record(fr.cmd, uint32_t(push.a.z), uint32_t(push.a.w), push);
-        m_postPass.record(fr.cmd, push);
+        m_postPass.record(fr.cmd, push, m_skyHdrGain);
         profMark(2);
         // photorealism toggles (G/H/J/K/L) run here so they affect what you
         // see; TAA resolves the effected image afterwards
@@ -515,6 +519,9 @@ int App::recordInteractiveFrame(FrameSync& fr, const FrameInputs& fx)
                             VK_PIPELINE_STAGE_2_NONE, VK_ACCESS_2_NONE);
     }
 
+    if (m_screenshotPending)
+        recordScreenshotCopy(fr.cmd, m_swapchain.image(imgIdx));
+
     vf::transitionImage(fr.cmd, m_swapchain.image(imgIdx), VK_IMAGE_ASPECT_COLOR_BIT,
                         VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                         VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
@@ -532,16 +539,18 @@ int App::recordInteractiveFrame(FrameSync& fr, const FrameInputs& fx)
     si.commandBufferCount = 1;
     si.pCommandBuffers = &fr.cmd;
     si.signalSemaphoreCount = 1;
-    si.pSignalSemaphores = &fr.renderDone;
+    si.pSignalSemaphores = &m_presentSems[imgIdx];
     if (vkQueueSubmit(m_ctx.graphicsQueue(), 1, &si, fr.inFlight) != VK_SUCCESS) {
         spdlog::critical("vkQueueSubmit failed");
         return 1;
     }
 
     if (getenv("VF_TRACE")) fprintf(stderr, "[f%llu] submitted\n", (unsigned long long)m_frameIdx);
+    if (m_screenshotPending)
+        saveScreenshot();
     VkPresentInfoKHR pi { VK_STRUCTURE_TYPE_PRESENT_INFO_KHR };
     pi.waitSemaphoreCount = 1;
-    pi.pWaitSemaphores = &fr.renderDone;
+    pi.pWaitSemaphores = &m_presentSems[imgIdx];
     pi.swapchainCount = 1;
     pi.pSwapchains = m_swapchain.handlePtr();
     pi.pImageIndices = &imgIdx;

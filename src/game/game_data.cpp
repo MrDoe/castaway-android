@@ -101,11 +101,16 @@ bool parseEffects(const Json& o, const std::string& owner, std::vector<Effect>& 
             fx.kind = Effect::Kind::Win;
         else if (k == "voice")
             fx.kind = Effect::Kind::Voice;
+        else if (k == "drink")
+            fx.kind = Effect::Kind::Drink;
+        else if (k == "eat")
+            fx.kind = Effect::Kind::Eat;
         else {
             err = "effects of '" + owner + "': unknown effect '" + k + "'";
             return false;
         }
-        if (fx.arg.empty() || (fx.kind == Effect::Kind::Sun && fx.arg != "night" &&
+        const bool bare = fx.kind == Effect::Kind::Drink || fx.kind == Effect::Kind::Eat;
+        if ((fx.arg.empty() && !bare) || (fx.kind == Effect::Kind::Sun && fx.arg != "night" &&
                                fx.arg != "day")) {
             err = "effects of '" + owner + "': bad value for '" + k + "'";
             return false;
@@ -195,6 +200,9 @@ bool checkAudio(const GameData& d, const std::set<std::string>& flags, std::stri
         for (const Effect& e : i.effects)
             if (e.kind == Effect::Kind::Voice && !line(e.arg, i.id))
                 return false;
+    if (!line(d.needs.thirstVoice, "needs") || !line(d.needs.hungerVoice, "needs") ||
+        !line(d.well.voice, "well") || !line(d.well.missingVoice, "well"))
+        return false;
     for (const InteractDef& i : d.interactables) {
         if (!line(i.missingVoice, i.id))
             return false;
@@ -253,6 +261,7 @@ float timeOfDay(const std::string& s)
 bool crossCheck(const GameData& d, std::string& err)
 {
     if (d.clock.enabled && (d.clock.start < 0.f || d.clock.stop < d.clock.start ||
+                            d.clock.nightAt < d.clock.stop ||
                             !(d.clock.secondsPerMinute > 0.f))) {
         err = "clock: needs \"start\" and \"stop\" as HH:MM (stop later) and "
               "\"secondsPerMinute\" above zero";
@@ -298,6 +307,37 @@ bool crossCheck(const GameData& d, std::string& err)
             return false;
         }
     }
+    if (d.chop.enabled) {
+        const bool granted = std::any_of(d.items.begin(), d.items.end(), [&](const ItemDef& i) {
+            return std::find(i.grants.begin(), i.grants.end(), d.chop.ability) != i.grants.end();
+        });
+        if (!granted) {
+            err = "\"chop\": no item grants the ability '" + d.chop.ability + "'";
+            return false;
+        }
+    }
+    if (d.fire.enabled && !d.region(d.fire.region)) {
+        err = "\"fire\": unknown region '" + d.fire.region + "'";
+        return false;
+    }
+    for (const ItemDef& i : d.items) {
+        if (i.cook && (!i.meal || !d.fire.enabled)) {
+            err = "item '" + i.id + "': \"cook\" needs \"meal\" and a \"fire\" block";
+            return false;
+        }
+    }
+    for (const ItemDef& i : d.items) {
+        if (i.tool.empty())
+            continue;
+        if (std::find(i.grants.begin(), i.grants.end(), i.tool) == i.grants.end()) {
+            err = "item '" + i.id + "': tool '" + i.tool + "' is not an ability the item grants";
+            return false;
+        }
+        if (!i.held.empty() && (i.held.front() == '/' || i.held.find("..") != std::string::npos)) {
+            err = "item '" + i.id + "': \"held\" must be a file inside the scenery folder";
+            return false;
+        }
+    }
     // Flags a requirement or objective may wait for: pickups, finished
     // interactions and anything some effect sets.
     std::set<std::string> flags;
@@ -313,6 +353,18 @@ bool crossCheck(const GameData& d, std::string& err)
             if (e.kind == Effect::Kind::Flag)
                 flags.insert(e.arg);
     }
+    // ...and the ones the survival rules set themselves (game_state.cpp)
+    if (d.well.enabled)
+        flags.insert({ "done:wellsite", "done:well", "done:drink" });
+    if (!d.quarry.mats.empty())
+        flags.insert("done:stones");
+    if (d.chop.enabled)
+        flags.insert("done:wood");
+    if (d.fire.enabled)
+        flags.insert({ "done:fire", "fire:lit" });
+    for (const ItemDef& i : d.items)
+        if (i.meal)
+            flags.insert({ "done:picked", "done:eat" });
     const auto checkEffects = [&](const std::vector<Effect>& fx, const std::string& owner) {
         for (const Effect& e : fx) {
             if (e.kind == Effect::Kind::Light && !d.region(e.arg)) {
@@ -335,6 +387,14 @@ bool crossCheck(const GameData& d, std::string& err)
             }
         }
     }
+    for (const auto& [owner, needs] : { std::pair<const char*, const std::vector<std::string>*> {
+                                            "well", &d.well.needs },
+                                        { "fire", &d.fire.needs } })
+        for (const std::string& f : *needs)
+            if (!flags.count(f)) {
+                err = std::string("\"") + owner + "\" needs unknown flag '" + f + "'";
+                return false;
+            }
     for (const MachineDef& m : d.machines) {
         if (m.layer.empty() || m.brokenFile.empty() || m.brokenFile.front() == '/' ||
             m.brokenFile.find("..") != std::string::npos) {
@@ -420,14 +480,129 @@ bool parseGameData(const std::string& src, GameData& out, std::string& err)
         }
     }
     d.reach = number(root, "reach", d.reach);
-    if (const Json* dig = root.find("dig"))
+    if (const Json* dig = root.find("dig")) {
         d.digDiameter = number(*dig, "diameter", d.digDiameter);
+        d.pickDiameter = number(*dig, "pickDiameter", d.pickDiameter);
+        d.animalRefusal = text(*dig, "animalRefusal", d.animalRefusal);
+    }
 
     if (const Json* c = root.find("clock"); c && c->type == Json::Type::Object) {
         d.clock.enabled = true;
         d.clock.start = timeOfDay(text(*c, "start"));
         d.clock.stop = timeOfDay(text(*c, "stop"));
         d.clock.secondsPerMinute = number(*c, "secondsPerMinute", 3.f);
+        const std::string night = text(*c, "night");
+        d.clock.nightAt = night.empty() ? d.clock.stop : timeOfDay(night);
+    }
+    if (const Json* n = root.find("needs"); n && n->type == Json::Type::Object) {
+        d.needs.enabled = true;
+        d.needs.thirstMinutes = number(*n, "thirstMinutes", d.needs.thirstMinutes);
+        d.needs.hungerMinutes = number(*n, "hungerMinutes", d.needs.hungerMinutes);
+        d.needs.refillMinutes = number(*n, "refillMinutes", d.needs.refillMinutes);
+        d.needs.thirstVoice = text(*n, "thirstVoice");
+        d.needs.hungerVoice = text(*n, "hungerVoice");
+        if (!(d.needs.thirstMinutes > 0.f && d.needs.hungerMinutes > 0.f &&
+              d.needs.refillMinutes > 0.f)) {
+            err = "\"needs\": the minutes must be more than zero";
+            return false;
+        }
+    }
+    if (const Json* q = root.find("quarry"); q && q->type == Json::Type::Object) {
+        for (const Json& m : list(*q, "mats"))
+            d.quarry.mats.push_back(int(m.num(-1)));
+        d.quarry.strikes = int(number(*q, "strikes", float(d.quarry.strikes)));
+        d.quarry.need = int(number(*q, "need", float(d.quarry.need)));
+        if (d.quarry.mats.empty() || d.quarry.strikes < 1 || d.quarry.need < 1) {
+            err = "\"quarry\": needs \"mats\", and strikes and need of at least 1";
+            return false;
+        }
+    }
+    if (const Json* w = root.find("well"); w && w->type == Json::Type::Object) {
+        d.well.enabled = true;
+        d.well.voice = text(*w, "voice");
+        const auto mats = [&](const char* key, std::vector<int>& into) {
+            if (w->find(key)) {
+                into.clear();
+                for (const Json& m : list(*w, key))
+                    into.push_back(int(m.num(-1)));
+            }
+        };
+        mats("ground", d.well.ground);
+        mats("sand", d.well.sand);
+        d.well.radius = number(*w, "radius", d.well.radius);
+        d.well.stone = int(number(*w, "stone", float(d.well.stone)));
+        d.well.waterLevel = number(*w, "waterLevel", d.well.waterLevel);
+        d.well.rings = int(number(*w, "rings", float(d.well.rings)));
+        d.well.needs = strings(*w, "needs");
+        d.well.missing = text(*w, "missing", "Something is missing.");
+        d.well.missingVoice = text(*w, "missingVoice");
+        if (!(d.well.radius > 0.1f && d.well.radius < 0.5f) || d.well.rings < 1) {
+            err = "\"well\": radius 0.1 to 0.5 and at least one ring";
+            return false;
+        }
+    }
+    for (const auto& [key, spot] :
+         { std::pair<const char*, SpotDef*> { "table", &d.table }, { "barrel", &d.barrel } }) {
+        const Json* o = root.find(key);
+        if (!o || o->type != Json::Type::Object)
+            continue;
+        if (!vec3Of(*o, "pos", spot->pos)) {
+            err = std::string("\"") + key + "\": missing pos";
+            return false;
+        }
+        spot->radius = number(*o, "radius", spot->radius);
+        spot->enabled = true;
+    }
+    if (const Json* c = root.find("chop"); c && c->type == Json::Type::Object) {
+        d.chop.enabled = true;
+        d.chop.ability = text(*c, "ability", d.chop.ability);
+        d.chop.strikes = int(number(*c, "strikes", float(d.chop.strikes)));
+        d.chop.need = int(number(*c, "need", float(d.chop.need)));
+        for (const Json& b : list(*c, "blocks")) {
+            SpotDef spot;
+            if (!vec3Of(b, "pos", spot.pos)) {
+                err = "\"chop\": each block needs a pos";
+                return false;
+            }
+            spot.radius = number(b, "radius", spot.radius);
+            spot.enabled = true;
+            d.chop.blocks.push_back(spot);
+        }
+        if (d.chop.blocks.empty() || d.chop.strikes < 1 || d.chop.need < 1) {
+            err = "\"chop\": needs \"blocks\", and strikes and need of at least 1";
+            return false;
+        }
+    }
+    if (const Json* f = root.find("fire"); f && f->type == Json::Type::Object) {
+        d.fire.enabled = true;
+        if (!vec3Of(*f, "pos", d.fire.pos)) {
+            err = "\"fire\": missing pos";
+            return false;
+        }
+        d.fire.radius = number(*f, "radius", d.fire.radius);
+        d.fire.logs = int(number(*f, "logs", float(d.fire.logs)));
+        d.fire.burnMinutes = number(*f, "burnMinutes", d.fire.burnMinutes);
+        d.fire.needs = strings(*f, "needs");
+        d.fire.missing = text(*f, "missing", "Something is missing.");
+        d.fire.region = text(*f, "region");
+        if (d.fire.logs < 1 || !(d.fire.burnMinutes > 0.f) || !(d.fire.radius > 0.f)) {
+            err = "\"fire\": logs of at least 1, burnMinutes and radius above zero";
+            return false;
+        }
+    }
+    for (const Json& o : list(root, "climbables")) {
+        Climbable c;
+        if (!vec3Of(o, "base", c.base)) {
+            err = "\"climbables\": each needs a base";
+            return false;
+        }
+        c.height = number(o, "height", c.height);
+        c.radius = number(o, "radius", c.radius);
+        if (!(c.height > 1.5f && c.radius > 0.f)) {
+            err = "\"climbables\": height over 1.5 and a radius";
+            return false;
+        }
+        d.climbables.push_back(c);
     }
     for (const Json& o : list(root, "surfaces")) {
         SurfaceDef s;
@@ -435,6 +610,7 @@ bool parseGameData(const std::string& src, GameData& out, std::string& err)
         s.name = text(o, "name");
         s.sound = text(o, "sound", "stone");
         s.diggable = flagOf(o, "diggable", false);
+        s.hard = flagOf(o, "hard", false);
         d.surfaces.push_back(std::move(s));
     }
     for (const Json& o : list(root, "props")) {
@@ -464,6 +640,12 @@ bool parseGameData(const std::string& src, GameData& out, std::string& err)
         i.grants = strings(o, "grants");
         i.buried = flagOf(o, "buried", false);
         i.note = text(o, "note");
+        i.meal = flagOf(o, "meal", false);
+        i.cook = flagOf(o, "cook", false);
+        i.tool = text(o, "tool");
+        i.toolName = text(o, "toolName", i.name);
+        i.held = text(o, "held");
+        i.eatMessage = text(o, "eat");
         if (!parseEffects(o, i.id, i.effects, err))
             return false;
         if (const std::string voice = text(o, "voice"); !voice.empty())
@@ -482,6 +664,7 @@ bool parseGameData(const std::string& src, GameData& out, std::string& err)
         i.radius = number(o, "radius", i.radius);
         i.needs = strings(o, "needs");
         i.missingVoice = text(o, "missingVoice");
+        i.dusk = flagOf(o, "dusk", false);
         if (!parseEffects(o, i.id, i.effects, err))
             return false;
         d.interactables.push_back(std::move(i));

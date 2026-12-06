@@ -47,7 +47,8 @@ bool SvoPass::uploadSsbo(Ssbo& s, const void* data, size_t bytes)
     destroySsbo(s); // `s = {}` alone leaked a still-live buffer
     VkBufferCreateInfo bi { VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO };
     bi.size = bytes;
-    bi.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+    bi.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+               VK_BUFFER_USAGE_TRANSFER_SRC_BIT; // growSsbo copies out of it
     VmaAllocationCreateInfo ai {};
     ai.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
     bool ok = vmaCreateBuffer(m_ctx->allocator(), &bi, &ai, &s.buf, &s.alloc, nullptr) ==
@@ -529,6 +530,8 @@ void SvoPass::destroy()
     if (!m_ctx)
         return;
     VkDevice dev = m_ctx->device();
+    if (m_lightsBuf.buf)
+        destroyBuffer(*m_ctx, m_lightsBuf);
     destroySsbo(m_grid);
     destroySsbo(m_childBase);
     destroySsbo(m_payload);

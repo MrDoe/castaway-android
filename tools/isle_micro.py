@@ -97,53 +97,98 @@ class Cells:
 
 
 # --------------------------------------------------------------- windmill --
-ROTOR_RADIUS = 1.7
+# The wheel after its reference picture, which shows it broken: uneven blades of
+# weathered painted sheet with red tips, each on an iron spar, a thin iron ring
+# and a dark hub.
+ROTOR_VOXEL = 0.011
+ROTOR_REACH = 1.7                       # the blades' tips from the axle
 ROTOR_BLADES = 10
+BLADE_FOOT, FOOT_WIDTH, TIP_WIDTH = 0.27, 0.17, 0.68
+RING = 1.0
+# the broken wheel (before the cog is fitted) lacks four blades and has one
+# snapped short; the blades reaching furthest stay, so that both wheels fill the
+# same box and one manifest position serves both
+LOST, SNAPPED, STUMP = (1, 4, 6, 9), 3, 0.9
 
 
 def rotor(broken=False):
-    """The wind wheel, in the X-Y plane about (0, 0). The broken one lacks four
-    blades, has one snapped short and a gap in its rim; the blades reaching
-    furthest are kept so both wheels share one placement."""
-    c = Cells(0.03)
-    step = math.tau / ROTOR_BLADES
-    missing = {1, 4, 6, 9} if broken else set()
-    snapped = {3} if broken else set()
+    """The wind wheel in the X-Y plane about (0, 0), facing -Z. Someone in front
+    of it sees +x on the left."""
+    c = Cells(ROTOR_VOXEL)
+    v = ROTOR_VOXEL
 
-    def blade_of(x, y):
-        a = math.atan2(y, x)
-        n = int(math.floor(a / step + 0.5))
-        return n % ROTOR_BLADES, a - n * step
+    def put(x, y, z, rgb, jitter=6):
+        c.put(int(math.floor(x / v)), int(math.floor(y / v)), int(math.floor(z / v)),
+              PLAIN, rgb, jitter, 7)
 
-    def blade(p):
-        r = math.hypot(p[0], p[1])
-        if not (0.36 <= r <= ROTOR_RADIUS):
-            return False
-        n, off = blade_of(p[0], p[1])
-        if n in missing or (n in snapped and r > 0.95):
-            return False
-        return abs(off) <= 0.19
+    def grime(x, y, scale):
+        return (math.sin(x * scale + math.sin(y * scale * 0.7) * 2.1) *
+                math.sin(y * scale * 1.3 + math.sin(x * scale * 0.9) * 1.7))
 
-    box = ([-ROTOR_RADIUS, -ROTOR_RADIUS, -0.03], [ROTOR_RADIUS, ROTOR_RADIUS, 0.03])
-    c.fill(*box, lambda p: blade(p) and math.hypot(p[0], p[1]) < 1.45, PLAIN, (226, 220, 204), 8, 1)
-    c.fill(*box, lambda p: blade(p) and math.hypot(p[0], p[1]) >= 1.45, PLAIN, (168, 58, 44), 8, 2)
-
-    def spoke(p):
-        r = math.hypot(p[0], p[1])
-        n, off = blade_of(p[0], p[1])
-        return 0.12 <= r < 0.4 and abs(off) * r <= 0.035
-
-    c.fill([-0.4, -0.4, -0.03], [0.4, 0.4, 0.03], spoke, WOOD, (92, 66, 44), 8, 3)
-
-    def rim(p):
-        r = math.hypot(p[0], p[1])
-        n, off = blade_of(p[0], p[1])
-        gap = broken and (n == 4 or (n == 6 and off < 0.05))
-        return 0.98 <= r <= 1.07 and not gap
-
-    c.fill([-1.07, -1.07, 0.03], [1.07, 1.07, 0.09], rim, WOOD, (104, 76, 50), 8, 4)
-    c.fill([-0.2, -0.2, -0.09], [0.2, 0.2, 0.09],
-           lambda p: math.hypot(p[0], p[1]) <= 0.19, PLAIN, (66, 62, 60), 5, 5)
+    half = int(math.ceil(1.85 / v))
+    frames = []
+    for n in range(ROTOR_BLADES):
+        if broken and n in LOST:
+            continue
+        a = n * math.tau / ROTOR_BLADES
+        frames.append(((math.cos(a), math.sin(a)),
+                       STUMP if broken and n == SNAPPED else ROTOR_REACH))
+    for i in range(-half, half):
+        for j in range(-half, half):
+            x, y = (i + 0.5) * v, (j + 0.5) * v
+            for (ux, uy), tip in frames:
+                along = x * ux + y * uy
+                across = -x * uy + y * ux
+                if not BLADE_FOOT <= along <= tip:
+                    continue
+                w = (FOOT_WIDTH + (TIP_WIDTH - FOOT_WIDTH) * (along - BLADE_FOOT) / (ROTOR_REACH - BLADE_FOOT)) / 2
+                if abs(across) > w:
+                    continue
+                if along > tip - 0.045 * (1 + grime(x, y, 31)) and abs(across) > w * 0.55:
+                    continue                            # a battered end
+                rib = math.cos(across / 0.052 * math.pi)  # corrugation
+                z = 0.30 * across + 0.006 * rib          # each blade is pitched
+                red = along > ROTOR_REACH - 0.3
+                rgb = [112, 36, 34] if red else [152, 154, 156]
+                shade = 14 * rib
+                if grime(x, y, 11) > 0.68 or grime(x, y, 43) > 0.86:
+                    rgb = [108, 88, 74] if not red else [80, 38, 32]
+                elif grime(x + 3, y, 5) > 0.3:
+                    shade -= 22                          # dull patches
+                if abs(across) > w - 0.018 or along < BLADE_FOOT + 0.03:
+                    rgb = [104, 76, 58]                  # rusted edges
+                rgb = tuple(max(0, min(255, int(k + shade))) for k in rgb)
+                for d in (0, 1):
+                    put(x, y, z + (d - 0.5) * v, rgb)
+    # the iron spar under each blade, out to its tip
+    for (ux, uy), tip in frames:
+        for k in range(int(0.1 / (v * 0.7)), int((tip - 0.04) / (v * 0.7))):
+            t = k * v * 0.7
+            for e in (-1, 0, 1):
+                for d in (2, 3):
+                    put(ux * t - uy * e * v, uy * t + ux * e * v, d * v, (78, 54, 40))
+    # the ring behind the blades
+    steps = int(math.tau * RING / (v * 0.6))
+    for k in range(steps):
+        a = k / steps * math.tau
+        for dr in (-1.5, -0.5, 0.5, 1.5):
+            for d in (3, 4, 5, 6):
+                if abs(dr) > 1 and d in (3, 6):
+                    continue
+                put(math.cos(a) * (RING + dr * v), math.sin(a) * (RING + dr * v), d * v,
+                    (74, 56, 46))
+    # the hub: a dished iron plate with a boss and its bolts
+    for i in range(-18, 19):
+        for j in range(-18, 19):
+            x, y = (i + 0.5) * v, (j + 0.5) * v
+            r = math.hypot(x, y)
+            if r > 0.18:
+                continue
+            bolt = 0.11 < r < 0.15 and math.cos(math.atan2(y, x) * 8) > 0.8
+            front = -9 if r < 0.06 else -6 if bolt else -4
+            rgb = (46, 38, 34) if r < 0.035 else (108, 74, 52) if r > 0.15 or bolt else (70, 54, 44)
+            for d in range(front, 6):
+                put(x, y, d * v, rgb)
     return c
 
 
@@ -164,6 +209,201 @@ def cog():
     return c
 
 
+def pickaxe():
+    """A pickaxe lying flat: a wooden haft and a curved iron head."""
+    c = Cells(0.012)
+    c.limb((-0.36, 0.024, 0.0), (0.30, 0.024, 0.0), 0.022, 0.024, PLAIN, (118, 80, 46), 10, 1)
+    c.limb((0.28, 0.028, 0.0), (0.34, 0.028, 0.0), 0.034, 0.034, PLAIN, (70, 66, 66), 6, 2)
+    for side in (-1.0, 1.0):
+        c.limb((0.34, 0.028, 0.0), (0.325, 0.028, side * 0.13), 0.030, 0.020, PLAIN,
+               (96, 94, 98), 8, 3)
+        c.limb((0.325, 0.028, side * 0.13), (0.275, 0.028, side * 0.24), 0.020, 0.008, PLAIN,
+               (122, 120, 124), 8, 4)
+    return c
+
+
+def bottle():
+    """A stoppered green glass bottle, standing."""
+    c = Cells(0.006)
+    c.limb((0.0, 0.006, 0.0), (0.0, 0.15, 0.0), 0.045, 0.045, PLAIN, (62, 120, 88), 8, 1)
+    c.limb((0.0, 0.15, 0.0), (0.0, 0.19, 0.0), 0.042, 0.018, PLAIN, (74, 136, 100), 8, 2)
+    c.limb((0.0, 0.19, 0.0), (0.0, 0.235, 0.0), 0.016, 0.016, PLAIN, (86, 150, 112), 6, 3)
+    c.limb((0.0, 0.235, 0.0), (0.0, 0.258, 0.0), 0.019, 0.019, PLAIN, (150, 112, 70), 6, 4)
+    return c
+
+
+def coconuts():
+    """A cluster of nuts hanging around a palm's trunk, under its crown."""
+    c = Cells(0.012)
+    for k, drop in ((0, 0.0), (1, -0.03), (2, 0.02), (3, -0.01), (4, 0.01)):
+        a = k * 1.2566
+        at = (math.cos(a) * 0.27, 0.13 + drop, math.sin(a) * 0.27)
+        c.ball(at, (0.11, 0.125, 0.11), PLAIN, (104, 84, 42) if k % 2 else (84, 96, 40), 12, k)
+        c.limb(at, (math.cos(a) * 0.1, 0.27, math.sin(a) * 0.1), 0.018, 0.018, PLAIN,
+               (96, 92, 40), 8, k + 9)
+    return c
+
+
+def rope():
+    """A coil of hemp rope lying on the ground: two layers of loops and a loose end."""
+    c = Cells(0.004)
+    hemp, dark = (206, 176, 114), (168, 138, 84)
+    seg = 40
+    for layer, (loops, r0) in enumerate(((3, 0.085), (2, 0.105))):
+        for k in range(loops):
+            r = r0 + 0.028 * k - 0.012 * layer
+            y = 0.012 + 0.020 * layer
+            for i in range(seg):
+                a0, a1 = i * math.tau / seg, (i + 1) * math.tau / seg
+                c.limb((r * math.cos(a0), y, r * math.sin(a0)),
+                       (r * math.cos(a1), y, r * math.sin(a1)), 0.0125, 0.0125, PLAIN,
+                       hemp if (i + k) % 3 else dark, 10, 20 + layer * 7 + k)
+    # the loose end trails out of the coil
+    c.limb((0.19, 0.0125, 0.0), (0.30, 0.0125, 0.05), 0.0125, 0.0125, PLAIN, hemp, 10, 51)
+    c.limb((0.30, 0.0125, 0.05), (0.40, 0.0125, 0.03), 0.0125, 0.0100, PLAIN, dark, 10, 52)
+    return c
+
+
+def axe():
+    """A felling axe lying flat: a long wooden haft and a broad iron head."""
+    c = Cells(0.007)
+    c.limb((-0.34, 0.02, 0.0), (0.30, 0.02, 0.0), 0.017, 0.021, PLAIN, (150, 106, 62), 10, 1)
+    c.limb((-0.36, 0.02, 0.0), (-0.32, 0.02, 0.0), 0.022, 0.022, PLAIN, (96, 66, 38), 8, 2)
+
+    def blade(p):                              # a wedge that widens towards the cutting edge
+        edge = (p[0] - 0.23) / 0.10
+        return abs(p[2]) <= 0.02 + 0.09 * edge and abs(p[1] - 0.02) <= 0.026 - 0.012 * edge
+
+    c.fill([0.23, 0.0, -0.12], [0.33, 0.05, 0.12], blade, PLAIN, (92, 92, 98), 8, 3)
+    c.fill([0.20, 0.0, -0.035], [0.25, 0.05, 0.035],
+           lambda p: abs(p[1] - 0.02) <= 0.03, PLAIN, (66, 64, 66), 6, 4)   # the eye
+    return c
+
+
+def chopblock():
+    """A chopping block: a thick stump, its top worn pale, with split logs and chips."""
+    c = Cells(0.012)
+    bark, wood = (88, 60, 36), (192, 158, 104)
+
+    def drum(cx, cz, r, h, base=0.0):
+        def inside(p):
+            lean = 1.0 + 0.05 * math.sin(p[1] * 18 + cx * 9)
+            return math.hypot(p[0] - cx, p[2] - cz) <= r * lean
+        c.fill([cx - r * 1.1, base, cz - r * 1.1], [cx + r * 1.1, h, cz + r * 1.1], inside,
+               PLAIN, bark, 12, 5)
+        # the pale, worn top with rings
+        c.fill([cx - r, h - 0.06, cz - r], [cx + r, h, cz + r],
+               lambda p: math.hypot(p[0] - cx, p[2] - cz) <= r * 0.94 and
+               (int(math.hypot(p[0] - cx, p[2] - cz) * 90) % 3 != 0 or p[1] < h - 0.03),
+               PLAIN, wood, 10, 6)
+
+    drum(0.0, 0.0, 0.22, 0.42)
+    # a notch where the axe bites
+    c.fill([-0.11, 0.36, -0.03], [0.11, 0.42, 0.03], lambda p: True, PLAIN, (96, 66, 40), 6, 7)
+    # split logs on the ground beside it, and a few chips
+    for k, (x, z, ang) in enumerate(((0.42, 0.10, 0.3), (0.40, -0.12, 2.9), (0.52, 0.0, 1.6))):
+        dx, dz = math.cos(ang) * 0.15, math.sin(ang) * 0.15
+        c.limb((x - dx, 0.055, z - dz), (x + dx, 0.055, z + dz), 0.055, 0.055, PLAIN,
+               (150, 112, 70) if k % 2 else (172, 130, 84), 12, 10 + k)
+        c.limb((x - dx, 0.055, z - dz), (x - dx * 0.97, 0.055, z - dz * 0.97), 0.056, 0.056,
+               PLAIN, wood, 8, 14 + k)
+    for k in range(7):
+        a = 0.9 * k + 0.4
+        c.ball((0.18 * math.cos(a) - 0.2, 0.012, 0.25 * math.sin(a) + 0.28), (0.03, 0.01, 0.015),
+               PLAIN, wood, 10, 20 + k)
+    return c
+
+
+def corn():
+    """A corn plant: a tall stalk with long leaves, a husked cob and a tassel."""
+    c = Cells(0.008)
+    stalk, leaf, husk, kernel = (118, 150, 62), (96, 142, 52), (150, 168, 84), (236, 192, 52)
+    c.limb((0.0, 0.0, 0.0), (0.0, 0.62, 0.0), 0.028, 0.021, PLAIN, stalk, 8, 1)
+    c.limb((0.0, 0.62, 0.0), (0.01, 1.12, 0.0), 0.021, 0.013, PLAIN, stalk, 8, 2)
+    # long leaves arching out and drooping, one on each side of the stalk in turn
+    for n, (y, ang, reach) in enumerate(((0.12, 0.2, 0.46), (0.26, 2.9, 0.50), (0.42, 1.5, 0.52),
+                                         (0.56, 4.4, 0.50), (0.72, 0.3, 0.46), (0.86, 3.3, 0.40),
+                                         (0.30, 5.3, 0.42), (0.64, 2.2, 0.40))):
+        dx, dz = math.cos(ang), math.sin(ang)
+        mid = (dx * reach * 0.55, y + 0.12, dz * reach * 0.55)
+        tip = (dx * reach, y + 0.02, dz * reach)
+        c.limb((0.0, y, 0.0), mid, 0.014, 0.022, PLAIN, leaf, 10, 3 + n)
+        c.limb(mid, tip, 0.022, 0.007, PLAIN, leaf, 10, 12 + n)
+    # the cob on a short shank, wrapped in husk leaves, its tip showing yellow
+    base, top = (0.05, 0.60, 0.0), (0.075, 0.80, 0.0)
+    c.limb((0.0, 0.58, 0.0), base, 0.011, 0.011, PLAIN, stalk, 8, 30)
+    c.limb(base, top, 0.040, 0.034, PLAIN, kernel, 8, 31)
+    for k in range(4):
+        a = k * math.tau / 4 + 0.4
+        c.limb((0.05 + 0.03 * math.cos(a), 0.60, 0.03 * math.sin(a)),
+               (0.075 + 0.016 * math.cos(a), 0.75, 0.016 * math.sin(a)), 0.020, 0.012,
+               PLAIN, husk, 8, 32 + k)
+    # the tassel
+    for k in range(5):
+        a = k * math.tau / 5
+        c.limb((0.01, 1.12, 0.0), (0.01 + 0.08 * math.cos(a), 1.19, 0.08 * math.sin(a)),
+               0.006, 0.003, PLAIN, (190, 176, 96), 8, 40 + k)
+    return c
+
+
+# ---------------------------------------------------------------- held tools --
+# The tools as the player holds them (game.json items' "held"): the grip at the
+# bottom, the haft standing up the y axis, the working end on top and its edge or
+# point towards +z, which the game turns to face away from the player. They are
+# real size and have no manifest entry; the game poses them in front of the camera.
+
+def hold_spade():
+    """A folding spade: a wooden shaft with a grip, an iron blade at the end."""
+    c = Cells(0.005)
+    c.limb((0.0, 0.0, 0.0), (0.0, 0.62, 0.0), 0.017, 0.017, PLAIN, (146, 102, 60), 8, 1)
+    c.limb((-0.045, 0.0, 0.0), (0.045, 0.0, 0.0), 0.019, 0.019, PLAIN, (110, 76, 44), 8, 2)
+    c.fill([-0.085, 0.60, -0.011], [0.085, 0.92, 0.011],
+           lambda p: abs(p[0]) <= 0.085 - 0.07 * max(0.0, p[1] - 0.82) / 0.10, PLAIN,
+           (150, 152, 158), 8, 3)
+    c.limb((0.0, 0.58, 0.0), (0.0, 0.70, 0.0), 0.022, 0.020, PLAIN, (86, 86, 92), 6, 4)
+    return c
+
+
+def hold_pick():
+    """The keeper's pickaxe: a long haft, an iron head curved to a point each way."""
+    c = Cells(0.005)
+    c.limb((0.0, 0.0, 0.0), (0.0, 0.74, 0.0), 0.019, 0.021, PLAIN, (146, 102, 60), 8, 1)
+    c.limb((0.0, -0.01, 0.0), (0.0, 0.03, 0.0), 0.024, 0.024, PLAIN, (100, 70, 40), 6, 2)
+    c.limb((0.0, 0.76, 0.0), (0.0, 0.80, 0.0), 0.034, 0.034, PLAIN, (74, 72, 76), 6, 3)
+    for side in (-1.0, 1.0):
+        c.limb((0.0, 0.78, 0.0), (0.0, 0.775, side * 0.13), 0.026, 0.020, PLAIN, (104, 104, 110), 8, 4)
+        c.limb((0.0, 0.775, side * 0.13), (0.0, 0.725, side * 0.23), 0.020, 0.007, PLAIN,
+               (140, 140, 148), 8, 5)
+    return c
+
+
+def hold_axe():
+    """A felling axe: a straight haft and a broad iron head, the edge forward."""
+    c = Cells(0.005)
+    c.limb((0.0, 0.0, 0.0), (0.0, 0.70, 0.0), 0.018, 0.021, PLAIN, (146, 102, 60), 8, 1)
+    c.limb((0.0, -0.01, 0.0), (0.0, 0.03, 0.0), 0.023, 0.023, PLAIN, (100, 70, 40), 6, 2)
+
+    def head(p):                               # a wedge widening towards the edge
+        edge = max(0.0, p[2]) / 0.14
+        return abs(p[1] - 0.66) <= 0.045 + 0.05 * edge and abs(p[0]) <= 0.026 - 0.016 * edge
+
+    c.fill([-0.03, 0.55, -0.045], [0.03, 0.78, 0.15], head, PLAIN, (130, 132, 140), 8, 3)
+    c.limb((0.0, 0.62, -0.03), (0.0, 0.70, -0.03), 0.026, 0.026, PLAIN, (74, 72, 76), 6, 4)
+    return c
+
+
+def hold_torch():
+    """A torch: a stick with a tarred bundle and a flame (colour only, no glow)."""
+    c = Cells(0.005)
+    c.limb((0.0, 0.0, 0.0), (0.0, 0.46, 0.0), 0.019, 0.021, PLAIN, (120, 84, 50), 8, 1)
+    c.limb((0.0, 0.44, 0.0), (0.0, 0.58, 0.0), 0.034, 0.040, PLAIN, (50, 38, 32), 6, 2)
+    for k, (dx, dz, h) in enumerate(((0.0, 0.0, 0.20), (0.02, 0.0, 0.12), (-0.02, 0.01, 0.13),
+                                     (0.0, -0.02, 0.11), (0.01, 0.02, 0.10))):
+        c.limb((dx * 0.5, 0.56, dz * 0.5), (dx, 0.56 + h, dz), 0.034 - 0.004 * k, 0.008, PLAIN,
+               (255, 170 - 18 * k, 40), 10, 5 + k)
+    return c
+
+
 def note():
     """The keeper's note: a sheet with lines of writing, held down by an ink pot."""
     c = Cells(0.008)
@@ -180,6 +420,51 @@ def note():
                lambda p: math.sin(p[0] * 210 + row) > -0.75, PLAIN, ink, 5, 9)
     c.fill([0.08, 0.0, -0.2], [0.17, 0.07, -0.11],
            lambda p: math.hypot(p[0] - 0.125, p[2] + 0.155) <= 0.038, PLAIN, (38, 44, 60), 4, 10)
+    return c
+
+
+def cassette():
+    """An old portable cassette player, front towards +Z: speaker slats on the
+    left, a cassette behind its window with two reels, knobs below, piano keys
+    on top (the red one records) and a carrying handle."""
+    c = Cells(0.005)
+    shell, silver, dark = (66, 48, 36), (176, 170, 156), (34, 31, 28)
+    cream, red, glass = (210, 200, 172), (176, 44, 32), (40, 46, 52)
+
+    def box(lo, hi, rgb, seed, jitter=5):
+        c.fill(lo, hi, lambda p: all(lo[a] <= p[a] <= hi[a] for a in range(3)),
+               PLAIN, rgb, jitter, seed)
+
+    def disc(x, y, r, z0, z1, rgb, seed):
+        c.fill([x - r, y - r, z0], [x + r, y + r, z1],
+               lambda p: math.hypot(p[0] - x, p[1] - y) <= r and z0 <= p[2] <= z1,
+               PLAIN, rgb, 4, seed)
+
+    def body(p):  # rounded long edges
+        dx, dy = max(0.0, abs(p[0]) - 0.11), max(0.0, abs(p[1] - 0.07) - 0.06)
+        return math.hypot(dx, dy) <= 0.012 and abs(p[2]) <= 0.035
+
+    c.fill([-0.125, 0.0, -0.035], [0.125, 0.145, 0.035], body, PLAIN, shell, 7, 20)
+    box((-0.112, 0.012, 0.035), (0.112, 0.128, 0.040), silver, 21)       # face
+    for row in range(10):                                                # slats
+        y = 0.024 + 0.01 * row
+        box((-0.102, y, 0.040), (-0.022, y + 0.005, 0.045), dark, 22, 3)
+    box((-0.004, 0.052, 0.040), (0.104, 0.118, 0.045), glass, 23, 3)     # window
+    box((0.004, 0.058, 0.045), (0.096, 0.074, 0.050), (204, 146, 70), 24)  # label
+    for x in (0.026, 0.074):                                             # reels
+        disc(x, 0.093, 0.016, 0.045, 0.050, cream, 25)
+        disc(x, 0.093, 0.006, 0.050, 0.055, dark, 26)
+    for x in (0.022, 0.078):                                             # knobs
+        disc(x, 0.031, 0.011, 0.040, 0.052, dark, 27)
+        disc(x, 0.036, 0.003, 0.052, 0.057, silver, 28)
+    disc(0.050, 0.031, 0.004, 0.040, 0.047, red, 29)                     # lamp
+    for k in range(5):                                                   # keys
+        x = -0.004 + 0.022 * k
+        box((x, 0.145, -0.004), (x + 0.017, 0.157, 0.030),
+            red if k == 0 else cream, 30 + k)
+    for x in (-0.108, 0.100):                                            # handle
+        box((x, 0.140, -0.028), (x + 0.008, 0.182, -0.016), dark, 36, 3)
+    box((-0.108, 0.176, -0.028), (0.108, 0.188, -0.016), dark, 37, 3)
     return c
 
 
@@ -402,6 +687,18 @@ OBJECTS = {
     "isle_windmill_rotor_broken": lambda: rotor(True),
     "isle_cog": cog,
     "isle_note": note,
+    "isle_pickaxe": pickaxe,
+    "isle_bottle": bottle,
+    "isle_coconuts": coconuts,
+    "isle_rope": rope,
+    "isle_axe": axe,
+    "isle_chopblock": chopblock,
+    "isle_corn": corn,
+    "isle_hold_spade": hold_spade,
+    "isle_hold_pick": hold_pick,
+    "isle_hold_axe": hold_axe,
+    "isle_hold_torch": hold_torch,
+    "isle_cassette": cassette,
     "isle_lamp": lambda: lantern(True),
     "isle_lamp_off": lambda: lantern(False),
     "isle_lamp_jetty": lambda: lantern(True, post=False),

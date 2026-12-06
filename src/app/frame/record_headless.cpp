@@ -113,6 +113,21 @@ FrameSync& App::waitFrameSlot()
     const uint32_t f = m_frameIdx % kMaxFramesInFlight;
     FrameSync& fr = m_frames[f];
     vkWaitForFences(m_ctx.device(), 1, &fr.inFlight, VK_TRUE, UINT64_MAX);
+    // ONE frame in flight. The splat pass's depth image, its Hi-Z pyramid and
+    // the GPU cull's compaction/plane/occlusion state are SHARED by every
+    // frame slot (single images, a single descriptor set). With more than one
+    // frame in flight the next prepass clears and rewrites the depth while the
+    // previous submission still EQUAL-tests against it: harmless when the
+    // camera is still (identical depth), but a turn makes the two views differ
+    // and the base pass drops the leading band to the sky - only the micro
+    // pass survives there, because it never reads that depth. Waiting for the
+    // frame submitted immediately before this one serializes the GPU, so no
+    // later frame can overwrite state an earlier one still reads.
+    // Proper fix: per-slot depth / Hi-Z / cull state; this wait then goes.
+    if (m_frameIdx > 0) {
+        FrameSync& prev = m_frames[(m_frameIdx - 1) % kMaxFramesInFlight];
+        vkWaitForFences(m_ctx.device(), 1, &prev.inFlight, VK_TRUE, UINT64_MAX);
+    }
     // that slot's submission (3 frames ago) is complete: harvest its marks
     accumulateProf(f, m_frameIdx);
     return fr;
@@ -163,7 +178,8 @@ int App::recordHeadlessFrame(FrameSync& fr)
             profMark(3); // no photorealism in the studio
             profMark(4);
         } else {
-            if (m_renderMode == RenderMode::Splats || m_renderMode == RenderMode::Dgs) {
+            if (m_renderMode != RenderMode::Svo) {
+                relightShadows(fr.cmd, push); // as the window does
 
                 // splat raster writes linear HDR + G-buffer
                 vf::transitionImage(fr.cmd, m_hdr.img, VK_IMAGE_ASPECT_COLOR_BIT,
@@ -185,11 +201,11 @@ int App::recordHeadlessFrame(FrameSync& fr)
                                     VkImageAspectFlags(VK_IMAGE_ASPECT_DEPTH_BIT |
                                                        VK_IMAGE_ASPECT_STENCIL_BIT),
                                     VK_IMAGE_LAYOUT_UNDEFINED,
-                                    VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+                                    VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
                                     VK_PIPELINE_STAGE_2_NONE, VK_ACCESS_2_NONE,
                                     VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT,
                                     VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
-                m_splatPass.setSoftRims(m_renderMode == RenderMode::Dgs &&
+                m_splatPass.setSoftRims(softRimMode(m_renderMode) &&
                                                  vf::dgsEdges().support
                                              ? m_oitEdgeOpacity
                                              : 0.0f);
@@ -199,7 +215,7 @@ int App::recordHeadlessFrame(FrameSync& fr)
                 // --mode 3dgs: accumulate all surfels into the OIT targets with
                 // no depth rejection, then composite into m_hdr. record()
                 // above already filled the G-buffer + depth for the FX chain.
-                if (m_renderMode == RenderMode::Dgs && vf::dgsEdges().oit) {
+                if (softRimMode(m_renderMode) && vf::dgsEdges().oit) {
                     const VkExtent2D shotExtent { m_offscreen.extent.width,
                                                   m_offscreen.extent.height };
                     auto toAtt = [&](VkImage img) {
@@ -372,11 +388,11 @@ int App::recordHeadlessFrame(FrameSync& fr)
                 // then let the tone map spend the gain it derived.
                 if (m_autoExposure)
                     m_expoPass.record(fr.cmd, uint32_t(push.a.z), uint32_t(push.a.w), push);
-                m_postPass.record(fr.cmd, push);
+                m_postPass.record(fr.cmd, push, m_skyHdrGain);
             } else {
                 if (m_autoExposure)
                     m_expoPass.record(fr.cmd, uint32_t(push.a.z), uint32_t(push.a.w), push);
-                m_postPass.record(fr.cmd, push);
+                m_postPass.record(fr.cmd, push, m_skyHdrGain);
                 profMark(2);
                 // ---- photorealism passes (G/H/J/K/L toggles, shared helper) --
                 recordPhotorealism(fr.cmd, push);
@@ -410,8 +426,11 @@ int App::recordHeadlessFrame(FrameSync& fr)
         // shot's camera across every later shot produces a full-frame smear
         // that looks exactly like motion blur firing on a still scene.
         advancePrevCam();
-        if ((args.selftest) && m_frameIdx == 30)
-            return runSelftest() ? 0 : 1;
+        if (args.selftest && m_frameIdx >= 30) {
+            const int status = selftestStep();
+            if (status != kFrameDone)
+                return status;
+        }
         if (shotMode && m_frameIdx == 3) {
             vkDeviceWaitIdle(m_ctx.device());
             // The meter's value lives only on the GPU until the device is idle,
@@ -525,7 +544,7 @@ int App::recordHeadlessFrame(FrameSync& fr)
             // A broken reveal blend reads as T ~ 1 everywhere (sky wash); a
             // broken accum blend reads as alpha ~ 0. These numbers pin which
             // half of the chain is wrong instead of guessing from a still.
-            if (m_renderMode == RenderMode::Dgs && vf::dgsEdges().oit &&
+            if (softRimMode(m_renderMode) && vf::dgsEdges().oit &&
                 getenv("VF_OIT_DUMP")) {
                 const uint32_t ow = m_offscreen.extent.width;
                 const uint32_t oh = m_offscreen.extent.height;

@@ -7841,3 +7841,93 @@ are game.json-driven, not world.json layers) and updating `after.script`'s dig
 expectation from turf to sand — the wider beach changed that dig site's
 material. Night/water gate running; the visual group remains red in the same
 five checks that were red on HEAD before these changes.
+## [2026-11-29] revert | cottage loft / attic stair
+Rolled back the loft and attic-key experiment: the imported cottage has only
+~5.7 m of clear interior height and rotated (18 deg) walls, so an axis-aligned
+floor either protruded through the gable as a wooden deck or left <1.5 m of
+headroom at the stair opening. It also blocked the scripted route and failed
+game_check. `tools/isle_interiors.py` + `isle_interiors.vxw` restored from
+origin/master; attic-key prop/item and micro file removed. A real upper floor
+needs a rebuilt/raised roof, not another slab. [[concepts/house-loft]] now
+records the failed design as history.
+
+## [2026-11-29] ingest | floating animals: two coupled ground-clamp bugs
+LighthouseIsle's sheep/goats hovered 0.3-0.6 m above the grass. Measured with a
+temporary VF_TRACE_GROUND hook: `posedLowest` was ~0.06 m while the field base
+was ~2.4 m, and `VF_TRACE_BEHAVIOUR` offsets stayed at +0.03 m instead of
+descending. Two independent causes: (1) `MicroBehaviour::update()` assigned
+`offset.y = bob` every frame, erasing the clamp's accumulated correction; (2)
+the clamp converted its world-space AABB corners to the field's local frame
+before comparing them to the ANCHORED rig joints, so the nearest bone was
+arbitrary. Fix: the gait bob now lives in a dedicated `gaitBob` cosmetic field
+folded into `renderOffset()`, and the clamp keeps the corners in world metres.
+Added `tests/test_micro.cpp` case pinning the y-channel ownership; updated
+[[concepts/collision]]. Verification: headless `--shot` shows the sheep
+grounded; VF_TEST_COLLISION sunken frames on LighthouseIsle 894 -> 35.
+`test-game` is green (unit_game_tests + game_check). `test-micro` is red with
+five checks (vase shadowing urn, alpaca pixel count, three fur checks); an A/B
+against the same tree with ONLY this fix reversed reproduces the same five
+failures with near-identical numbers (23 vs 25 px, 709 vs 697 px, 15.57 vs
+15.56 detail, 14 px shift, 63115 vs 62758 glow px), so none is a regression.
+The collision gate's own remaining failures (hamlet alpaca authored
+`behaviour: "stop"`; isle crabs blocked by water) are pre-existing data
+issues, documented in [[concepts/collision]].
+
+## [2026-12-03] ingest | frame-in-flight render state
+
+## [2026-12-04] implement | world editor flies free; game player keeps collision
+The interactive editor camera was a 0.25 m collision sphere by default, which
+locked the user out of sealed interiors (a closed door was impassable). The
+member is now `m_cameraCollision` = **false**: `updateCamera` no longer calls
+`resolveCameraMove`, and `updateBuriedProbe` no longer lifts the camera out of
+terrain, unless `VF_NO_COLLIDE=0` opts back in. Game mode is unaffected: the
+player body collides through `gameSolid`/`Player::step` and never consults the
+flag. `VF_TEST_COLLISION=1` now always runs (the camera-drop arm calls
+`moveSphere` directly, so the editor setting cannot make it skip vacuously).
+Measured after the change on LighthouseIsle: camera drop y=4.00 -> 2.75
+(hit=true, inside=false); the isle's micro/walker failures are unchanged from
+before the change (46 sunken / 4382 overlapping frames; door/gull/stair
+approaches fail) and are pre-existing data/shape issues. Updated
+[[concepts/collision]] and [[concepts/buried-camera-terrain-slits]].
+
+## [2026-12-04] implement | animals walk out of trunks, plant their feet, turn with a bank, graze longer
+Measured the reported "walks up tree trunks and gets stuck": `isle_goat_1`
+(authored at (-17.19,1.1,-12.03)) spawns INSIDE the barn tree's hollow
+interior (`isle_interiors.vxw`, 467 object cells in its footprint band). The
+response probed the candidate step, withdrew it, found all 16 scan directions
+blocked (they start inside the same solid), and set Graze with `stateT=0`
+every frame, so the goat treadmilled in place forever (181/181 frames blocked,
+0 m travelled; the legs kept moving). Fix: an explicit embedded case probes
+the STANDING pose, `App::microNearestFreeOffset` finds the nearest free pose
+(16 dirs x 0.1 m rings to 3 m), and the behaviour walks there at 1.4 m/s with
+the gait and heading running while the App suppresses the probe. Isle
+self-check over 600 steps: goat moved 2.76 m, 0 walkers embedded at the end,
+worst embedded run 45 frames, worst sunken run 6 frames. Two follow-ups from
+the same measurement: the walker's `cylinderBlocked` ring used the helper's
+default 10 samples (0.41 m spacing at a 0.65 m footprint), so a 1-3 cell tree
+trunk could sit inside the footprint without touching a sample; it is now 32
+sides (0.13 m). And the escape must move only the WANDER HOME
+(`homeOffset`), never zero `offset` - `offset` is the world transform, so
+zeroing it teleported the goat back into the trunk (measured: it re-embedded
+immediately). Also reworked the
+gait from a same-side pace to a four-beat lateral sequence with a
+stride-matched linear stance sweep (the rigid hoof plants) and an eased swing;
+a turn now banks the body, leads with the head and shortens the inside legs;
+the auto graze is 12-20 s (one `grazeBlend()` shared by the timer and the
+neck). Three unit tests added (beats/stance monotonicity/stride scaling,
+graze duration + bow, turn bank + head lead). The gate now counts only
+`Kind::Grazer` as walkers, excludes water, and fails on the longest
+CONSECUTIVE sunken/embedded run + embedded-at-end rather than any transient
+(the clamp is rate-limited). Updated [[concepts/animal-gait]] (new),
+[[concepts/collision]] and index.
+
+## [2026-12-04] lint | verification pass after the animal-gait/escape change
+`wiki_lint`: 113 pages (111 content), 110 deterministic findings — 103 stale
+pages (mostly pre-existing dirty/uncommitted sourceRefs across the tree), 5
+orphans, 2 dead sourceRefs (tests/test_app_opencode.cpp, assets/world.json),
+0 dangling links, 0 uncataloged pages, 0 pages without frontmatter. The new
+[[concepts/animal-gait]] is flagged "dirty" only because its source files are
+modified but uncommitted in this session. No contradiction found with
+[[concepts/collision]] or [[concepts/micro-animation-cpu-cost]]; both were
+updated with the embedded recovery, the 32-side footprint ring and the
+homeOffset rule.

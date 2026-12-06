@@ -1,44 +1,53 @@
 # Voxelforge
 
-Voxelforge is a voxel world you can fly through and edit while it runs. You can
-dig, build and paint with a brush, import 3D models, or ask an AI assistant to
-build things for you. You never have to touch source code.
-
-Everything in a world is data. Terrain, buildings, trees and whatever the AI
-adds are stored as voxel files (`.vxw`) in a folder. The running program
-reloads them when they change.
+Voxelforge is a 3D world you can fly through and change while it runs. The
+terrain is made of voxels, so you can dig, build, smooth and paint it with a
+brush and see the result at once. The world around it (buildings, trees, grass,
+animals, sea and sky) is drawn on top of that terrain and can be authored
+separately. The edits are saved with the world.
 
 A scenery can also be played as a first-person game: see
 [Castaway](#castaway-the-game).
 
-![The Voxelforge editor: a photo-textured thatched cottage sculpted live in the running world](docs/images/barn1.png)
+![The Voxelforge editor in the meadow next to the barn: the sidebar shows the Carve brush](docs/images/editor_dig.jpg)
 
 *The editor. The sidebar on the left is the whole interface: Edit, World,
 Render, Textures, Mesh, AI and Animate.*
 
 ## How it looks
 
-Voxelforge can draw the same world in several ways. The default draws every
-voxel surface as a small soft disk (a *surfel*), which looks smooth. Thin
-sticks such as posts, rails and braces are the exception: they are drawn as
-voxel faces, so they keep their shape. The reference mode traces rays through
-the raw voxels, so you see every block. Press `F` to switch between them.
+Voxels and surfels are now used mainly for the **terrain**, because that is the
+part that has to stay modifiable. The default renderer draws every visible
+terrain voxel surface as a small soft disk (a *surfel*), which looks smooth.
+Buildings, trees, grass and animals are drawn by their own passes (textured
+surfaces, foliage cards, fur). The reference mode traces rays through the raw
+voxels, so you see every block of the terrain. Press `F` to switch between
+them.
 
-| Night lighting | Sculpting after dark |
-|---|---|
-| ![A night scene, adjusted from the Render panel](docs/images/light1.png) | ![Sculpting a burning roof at dusk with the voxel brush](docs/images/light2.png) |
+Light is computed in high dynamic range and then tone-mapped. By day the sun
+stands out against the sky light, so leaf shadows read clearly on a wall.
+Indoors, in the default renderer, the edges of window and lamp shadows are
+soft.
 
-| A cottage (smooth surfels) | The same cottage as raw voxels |
+| The Render panel at dusk | A pit dug at dusk with the Carve brush |
 |---|---|
-| ![The thatched cottage](docs/images/barn2.png) | ![The cottage drawn with the voxel reference renderer](tests/screenshots/barn_svo.png) |
+| ![The Render panel with the sun low over the barn](docs/images/editor_render.jpg) | ![A freshly dug pit in the meadow in low evening light](docs/images/editor_dusk.jpg) |
+
+| The terrain as smooth surfels | The same view as raw voxels |
+|---|---|
+| ![Meadow, gravel path and barn drawn with the default surfel renderer](docs/images/terrain_surfels.jpg) | ![The same view drawn with the voxel reference renderer: the 10 cm steps of the terrain are visible](docs/images/terrain_voxels.jpg) |
 
 | The LighthouseIsle world | Its animals |
 |---|---|
-| ![LighthouseIsle from the air: beach, jungle, volcano, lighthouse and a ship at sea](docs/images/isle_day.png) | ![Sheep grazing in the tall grass between the trees](docs/images/castaway_animals.png) |
+| ![LighthouseIsle seen from the sea: beach, palms, lighthouse, barn and volcano](docs/images/isle_day.jpg) | ![A sheep and a goat in the flowering meadow between the trees](docs/images/castaway_animals.jpg) |
 
-| Thin timber on the windmill | Inside the barn at evening |
+| The windmill and the lighthouse | The room at the top of the barn |
 |---|---|
-| ![The windmill's timber tower with crisp cross braces, the lighthouse behind it](docs/images/isle_windmill.png) | ![The barn's ground floor: hay bales, a workbench and the stairs, with low sun through the door](docs/images/isle_barn_inside.png) |
+| ![The windmill beside the generator house, the lighthouse behind it](docs/images/isle_windmill.jpg) | ![A small timber room under the roof with a bed, a desk, windows and the stair rail](docs/images/castaway_room.jpg) |
+
+| The barn from the gravel path | The barn's front doors |
+|---|---|
+| ![The stone and timber barn at the end of the gravel path, with the cottage beside it](docs/images/isle_barn_meadow.jpg) | ![The barn's front wall with a lantern and leaf shadows on the stone](docs/images/castaway_barn.jpg) |
 
 The [renderer comparison](docs/rendering-comparison.md) has close-up crops and
 timings for both modes.
@@ -73,15 +82,20 @@ one, **Castaway**, plays on LighthouseIsle: you wash ashore in the evening and
 have to light the lighthouse before a passing ship is gone. How to get there is
 yours to find out.
 
-![The island in the evening, seen from the sea, with the ship far out](docs/images/castaway_evening.png)
+![The island seen from the water, with the lighthouse on the left](docs/images/castaway_evening.jpg)
 
 The game has quiet music, spoken lines, and sounds that come from where things
 are: waves, animals, your own steps. With headphones they are placed all around
 you ([credits](scenery/LighthouseIsle/audio/CREDITS.md)).
 
-| The main menu | Sound options |
+The timber barn has doors that open and close with a sound, and stairs that
+lead up to a gallery and a small room under the roof. In **Options → Time** you
+can pick any time of day; shadows follow a newly picked time the next time the
+game loads.
+
+| The main menu | Picture options |
 |---|---|
-| ![Castaway's main menu over the island](docs/images/castaway_title.png) | ![The Sound page of the options: volumes and 3D audio](docs/images/castaway_options.png) |
+| ![Castaway's main menu over the island](docs/images/castaway_title.jpg) | ![The Picture page of the options: renderer, resolution, quality and effects](docs/images/castaway_options.jpg) |
 
 ```sh
 ./play.sh               # build if needed, continue or start the game
@@ -93,13 +107,24 @@ you ([credits](scenery/LighthouseIsle/audio/CREDITS.md)).
 |---|---|
 | `WASD` or arrows, mouse | walk, look |
 | `Shift` / `Space` | run / jump, swim up |
-| `E` or `Enter` | pick up, use |
+| `E` or `Enter` | pick up, use, open or close a door |
 | left mouse button (held) | dig, once you have the tool for it |
 | `L` | torch, once you have one |
 | `Esc` / `F11` | pause menu / fullscreen |
+| `F12` | screenshot, saved in your pictures folder under `Voxelforge` |
 
 The main menu also holds the display, rendering and sound options. Saves, options, the
 `game.json` format and testing are described in [Game mode](docs/game.md).
+
+### On an Android phone
+
+A phone version of the game, without the editor, is being developed on the
+branch `feature/android-port`; it is not part of this branch. Its build steps
+and current limits are in `docs/android-port.md` there.
+
+| Options on the phone | Loading |
+|---|---|
+| ![The options page on a phone, with the resolution slider](docs/images/phone_options.jpg) | ![The loading screen on a phone with a progress bar](docs/images/phone_loading.jpg) |
 
 ## Editor controls
 
@@ -111,29 +136,32 @@ The main menu also holds the display, rendering and sound options. Saves, option
 | `Tab` | turn the edit brush on or off |
 | left mouse button (brush on) | apply the brush; hold and drag to paint |
 | `Ctrl+Z` | undo the last brush stroke |
-| `Ctrl` + left click | select a voxel (the AI builds there) |
+| `Ctrl` + left click | select a voxel (also the anchor for the AI) |
 | `F` | switch renderer: surfels → voxels → 3D Gaussian splats |
 | `P` | switch between day and night |
 | `Ctrl+1` … `Ctrl+7` | open a sidebar section |
 | `Ctrl+B` | collapse the sidebar |
+| `O` | open or close the door you are looking at |
+| `F12` | screenshot, saved in your pictures folder under `Voxelforge` |
 
 You choose the brush type (Carve, Add, Delete, Paint, Smooth, Rotate, Move) in
 the sidebar's **Edit** section. `Esc` does not quit; close the window instead.
 [Getting started → Controls](docs/getting-started.md#controls) has the full
 list.
 
-## The AI assistant
+## The AI assistant (experimental)
 
-The **AI** section of the sidebar is a chat. Select a spot with `Ctrl` + left
-click and type something like "put a small wooden crate here" or "dig a cave
-here". The assistant edits the world, and the change shows up in the window
-within about a second. **Undo** in the panel restores the files a turn
+The **AI** section of the sidebar is an experimental side feature, not the
+main way to work with Voxelforge. It is a chat: select a spot with `Ctrl` +
+left click and type something like "put a small wooden crate here" or "dig a
+cave here". The assistant edits the world, and the change shows up in the
+window within about a second. **Undo** in the panel restores the files a turn
 changed. Live sculpting such as a dug cave is undone with `Ctrl+Z`.
 
 The chat runs through a local [OpenCode](https://opencode.ai) server. The
 same editing tools are also available to any other AI agent as an MCP server
 (`./build/vf_mcp`). [AI editing](docs/ai-editing.md) explains how to set
-both up.
+both up. Nothing else in the program needs it.
 
 ## Documentation
 
@@ -150,7 +178,7 @@ and suggests what to read for your goal.
 | [`docs/lighthouse_isle.md`](docs/lighthouse_isle.md) | the island scenery: landform, objects, animals, re-baking |
 | [`docs/rendering.md`](docs/rendering.md) | GPU contract: handles, brick packing, push block, textures |
 | [`docs/rendering-comparison.md`](docs/rendering-comparison.md) | surfels vs SVO side by side: screenshots, zooms, timings |
-| [`docs/ai-editing.md`](docs/ai-editing.md) | chat backend, tool normalization, MCP protocol reference |
+| [`docs/ai-editing.md`](docs/ai-editing.md) | experimental AI chat backend, tool normalization, MCP protocol reference |
 | [`docs/tooling.md`](docs/tooling.md) | full CLI / env reference, baker, `start.sh` |
 | [`docs/testing.md`](docs/testing.md) | test gates, suite breakdown, debug workflows |
 | [`docs/contributing.md`](docs/contributing.md) | invariants, conventions, gotchas, how-to recipes |

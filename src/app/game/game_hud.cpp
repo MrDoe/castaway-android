@@ -76,6 +76,23 @@ void App::drawGameHud()
         plate(dl, ImVec2(screen.x - margin, margin), ImVec2(1.f, 0.f), at, fs * 1.2f, kInk);
     }
 
+    if (g.screen == GameScreen::Playing && g.data.needs.enabled) {
+        if (g.state.weak()) // the view dims
+            dl->AddRectFilled(ImVec2(0.f, 0.f), screen, IM_COL32(0, 0, 0, 90));
+        const auto bar = [&](float y, const char* name, float level, ImU32 colour) {
+            const float w = fs * 7.f, x = screen.x - margin - w;
+            dl->AddRectFilled(ImVec2(x - fs * 4.2f, y), ImVec2(x + w + fs * 0.3f, y + fs * 1.2f),
+                              kPlate, fs * 0.25f);
+            dl->AddText(ImGui::GetFont(), fs, ImVec2(x - fs * 3.9f, y + fs * 0.1f), kInk, name);
+            dl->AddRectFilled(ImVec2(x, y + fs * 0.35f),
+                              ImVec2(x + w * level, y + fs * 0.85f),
+                              level < 0.1f ? IM_COL32(220, 60, 50, 255) : colour);
+        };
+        const float top = margin + fs * (g.data.clock.enabled ? 2.4f : 0.f);
+        bar(top, "Water", g.state.thirst, IM_COL32(90, 170, 230, 255));
+        bar(top + fs * 1.5f, "Food", g.state.hunger, IM_COL32(222, 160, 70, 255));
+    }
+
     if (g.screen == GameScreen::Playing) {
         const ImVec2 mid(screen.x * 0.5f, screen.y * 0.5f);
         const bool target = !g.prompt.empty();
@@ -138,28 +155,67 @@ void App::drawGameHud()
         }
 
         std::string bag;
-        for (const std::string& id : g.state.inventory) {
-            const vf::game::ItemDef* item = g.data.item(id);
-            if (!bag.empty())
-                bag += "\n";
-            bag += item ? item->name : id;
-        }
+        if (g.state.bottleFull)
+            bag += "Bottle (full)";
+        if (g.state.can("pick") && !g.data.quarry.mats.empty())
+            bag += (bag.empty() ? "" : "\n") + std::string("Stones  ") +
+                   std::to_string(g.state.stones) + " / " + std::to_string(g.data.quarry.need);
+        if (g.data.chop.enabled && g.state.can(g.data.chop.ability))
+            bag += (bag.empty() ? "" : "\n") + std::string("Logs  ") +
+                   std::to_string(g.state.wood) + " / " + std::to_string(g.data.chop.need);
+        if (g.state.fireBurns())
+            bag += (bag.empty() ? "" : "\n") + std::string("Fire  ") +
+                   std::to_string(int(std::ceil(g.state.fireLeft / 60.f))) + " min";
         for (const auto& [name, n] : g.state.resources)
             bag += (bag.empty() ? "" : "\n") + name + "  " + std::to_string(n);
         if (!bag.empty())
             plate(dl, ImVec2(margin, screen.y - margin), ImVec2(0.f, 1.f), bag, fs * 0.9f,
                   kDim);
 
+        {   // the tools carried, the one in the hand lit
+            const std::vector<std::string> tools = g.state.tools(g.data);
+            const float w = fs * 5.6f, h = fs * 2.0f, gap = fs * 0.35f;
+            const float total = float(tools.size()) * (w + gap) - gap;
+            float x = screen.x * 0.5f - total * 0.5f;
+            const float y = screen.y - margin - h - fs * 0.2f;
+            for (size_t i = 0; i < tools.size(); ++i, x += w + gap) {
+                const bool held = tools[i] == g.state.equipped;
+                dl->AddRectFilled(ImVec2(x, y), ImVec2(x + w, y + h),
+                                  held ? IM_COL32(86, 66, 20, 215) : kPlate, fs * 0.3f);
+                dl->AddRect(ImVec2(x, y), ImVec2(x + w, y + h), held ? kGold : kDim, fs * 0.3f,
+                            0, held ? 2.5f : 1.f);
+                const vf::game::ItemDef* item = g.data.item(tools[i]);
+                dl->AddText(ImGui::GetFont(), fs * 0.8f, ImVec2(x + fs * 0.4f, y + fs * 0.25f),
+                            held ? kGold : kDim, std::to_string(i + 1).c_str());
+                dl->AddText(ImGui::GetFont(), fs * 0.95f, ImVec2(x + fs * 1.2f, y + fs * 0.5f),
+                            held ? kInk : kDim, item ? item->toolName.c_str() : "?");
+            }
+        }
 #ifdef VF_MOBILE
         drawTouchControls();
 #else
-        std::string keys = "WASD walk   Shift run   Space jump   E use";
-        if (g.state.can("dig"))
-            keys += "   Left mouse dig";
+        std::string keys = "WASD walk   Shift run   Space jump   E use   I bag";
+        if (!g.state.heldTool(g.data).empty())
+            keys += "   Left mouse use the tool   1-9 or wheel change tool";
         if (g.state.can("torch"))
             keys += "   L torch";
+        if (g.state.bottleFull)
+            keys += "   Q drink";
+        for (const std::string& id : g.state.inventory)
+            if (const vf::game::ItemDef* item = g.data.item(id); item && item->meal) {
+                if (item->cook && g.state.fireBurns()) {
+                    keys += "   F grill and eat (at the fire)";
+                    break;
+                }
+                if (!item->cook && g.state.can("pick")) {
+                    keys += "   F open coconut";
+                    break;
+                }
+            }
+        if (g.player.onTrunk)
+            keys = "W up   S down   Space let go   E pick";
         keys += "   Esc menu";
-        plate(dl, ImVec2(screen.x - margin, screen.y - margin), ImVec2(1.f, 1.f), keys,
+        plate(dl, ImVec2(screen.x - margin, screen.y - margin - fs * 2.9f), ImVec2(1.f, 1.f), keys,
               fs * 0.75f, kDim, screen.x * 0.45f);
 #endif
 
@@ -251,9 +307,113 @@ void App::drawGameHud()
         press("Main menu", "title");
         press("Save and quit", "quit");
         break;
+    case GameScreen::GameOver:
+        title(g.state.thirst <= 0.f ? "You died of thirst" : "You died of hunger");
+        ImGui::TextWrapped("The ship will pass, and nobody will light the lamp.");
+        ImGui::Spacing();
+        press("Try again", "retry");
+        press("Save and quit", "quit");
+        break;
+    case GameScreen::Inventory:
+        drawGameInventory();
+        break;
+    case GameScreen::Rest:
+        title("Too early");
+        ImGui::TextWrapped("A lamp is wasted in daylight: no ship would see it. Wait for "
+                           "dusk.");
+        ImGui::Spacing();
+        press("Rest until dusk", "rest");
+        press("Not now", "close");
+        break;
     case GameScreen::Playing: break;
     }
     ImGui::End();
+}
+
+// The bag: what you carry, the tools (tap one to take it in hand), and the
+// actions that have no key on a phone (drink, eat, the torch). Mouse or touch.
+void App::drawGameInventory()
+{
+    GameRuntime& g = m_game;
+    const float fs = ImGui::GetFontSize();
+    const auto act = [&](const char* label, const std::string& action, bool on = true,
+                         ImVec2 size = ImVec2(0.f, 0.f)) {
+        if (!on)
+            ImGui::BeginDisabled();
+        const bool hit = ImGui::Button(label, size);
+        if (!on)
+            ImGui::EndDisabled();
+        if (hit) {
+            g.audio.play("click");
+            gameMenu(action);
+        }
+    };
+    ImGui::PushStyleColor(ImGuiCol_Text, kGold);
+    ImGui::TextUnformatted("Bag");
+    ImGui::PopStyleColor();
+    ImGui::Separator();
+
+    ImGui::TextUnformatted("In your hands");
+    const std::vector<std::string> tools = g.state.tools(g.data);
+    if (tools.empty())
+        ImGui::TextDisabled("No tools yet.");
+    for (size_t i = 0; i < tools.size(); ++i) {
+        const vf::game::ItemDef* item = g.data.item(tools[i]);
+        const bool held = tools[i] == g.state.equipped;
+        if (held) {
+            ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(120, 90, 24, 255));
+            ImGui::PushStyleColor(ImGuiCol_Text, kGold);
+        }
+        const std::string label = std::to_string(i + 1) + "  " +
+                                  (item ? item->toolName : tools[i]) +
+                                  (held ? "   (in hand)" : "");
+        if (ImGui::Button(label.c_str(), ImVec2(-1.f, fs * 2.0f))) {
+            g.audio.play("click");
+            gameMenu("equip " + tools[i]);
+        }
+        if (held)
+            ImGui::PopStyleColor(2);
+    }
+    ImGui::Spacing();
+    ImGui::TextUnformatted("You carry");
+    bool any = false;
+    for (const std::string& id : g.state.inventory) {
+        const vf::game::ItemDef* item = g.data.item(id);
+        if (!item || !item->tool.empty())
+            continue;
+        any = true;
+        ImGui::BulletText("%s%s", item->name.c_str(),
+                          id == "bottle" && g.state.bottleFull ? " (full)" : "");
+    }
+    if (g.state.can("pick") && !g.data.quarry.mats.empty()) {
+        any = true;
+        ImGui::BulletText("Stones  %d / %d", g.state.stones, g.data.quarry.need);
+    }
+    if (g.data.chop.enabled && g.state.can(g.data.chop.ability)) {
+        any = true;
+        ImGui::BulletText("Logs  %d / %d", g.state.wood, g.data.chop.need);
+    }
+    if (g.state.fireBurns())
+        ImGui::BulletText("The fire burns for %d more minutes",
+                          int(std::ceil(g.state.fireLeft / 60.f)));
+    if (!any)
+        ImGui::TextDisabled("Nothing yet.");
+
+    ImGui::Spacing();
+    bool meal = false;
+    for (const std::string& id : g.state.inventory)
+        if (const vf::game::ItemDef* item = g.data.item(id); item && item->meal)
+            meal = true;
+    act("Drink", "drink", g.state.bottleFull);
+    ImGui::SameLine();
+    act("Eat", "eat", meal);
+    if (g.state.can("torch")) {
+        ImGui::SameLine();
+        act(g.state.torchOn ? "Put out the torch" : "Light the torch", "torch");
+    }
+    ImGui::Spacing();
+    ImGui::Separator();
+    act("Close  (I)", "close", true, ImVec2(-1.f, fs * 1.8f));
 }
 
 // The Options menu: fullscreen, quality presets, the individual rendering
@@ -310,7 +470,8 @@ void App::drawGameOptions()
         };
         for (const Choice& c : { Choice { vf::game::Renderer::Surfels, "Surfels" },
                                  Choice { vf::game::Renderer::Voxels, "Voxels" },
-                                 Choice { vf::game::Renderer::Gaussians, "3DGS" } }) {
+                                 Choice { vf::game::Renderer::Gaussians, "3DGS" },
+                                 Choice { vf::game::Renderer::Hybrid, "Hybrid" } }) {
             if (vf::game::supportedRenderer(c.renderer, vf::game::kVoxelsSupported) !=
                 c.renderer)
                 continue;
@@ -468,6 +629,24 @@ void App::drawGameOptions()
                 vf::game::saveSettings(g.settingsFile, g.settings);
                 g.audio.play("click");
             }
+        }
+        ImGui::TextUnformatted("Music track");
+        const Row tracks[] = { { "auto", "Automatic (follows the game)" },
+                               { "title", "Title theme" },
+                               { "explore", "Exploring" },
+                               { "win", "Ending" } };
+        const char* chosen = tracks[0].label;
+        for (const Row& t : tracks)
+            if (g.settings.musicTrack == t.name)
+                chosen = t.label;
+        ImGui::SetNextItemWidth(-1.f);
+        if (ImGui::BeginCombo("##music-track", chosen)) {
+            for (const Row& t : tracks)
+                if (ImGui::Selectable(t.label, g.settings.musicTrack == t.name)) {
+                    g.audio.play("click");
+                    gameMenu(std::string("track ") + t.name);
+                }
+            ImGui::EndCombo();
         }
         ImGui::Spacing();
         check({ "spatialAudio", "3D audio (headphones)" });

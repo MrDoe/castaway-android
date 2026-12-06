@@ -14,27 +14,34 @@ scenery folder. The first game is **Castaway** on LighthouseIsle.
 The game opens on the main menu (continue or start, new game, options, quit)
 in fullscreen.
 
-![Castaway's main menu over the island in the evening](images/castaway_title.png)
+![Castaway's main menu over the island in the evening](images/castaway_title.jpg)
 
 | Input | What it does |
 |---|---|
 | `W` `A` `S` `D` or arrows | walk |
 | mouse | look |
 | `Shift` | run |
-| `Space` | jump; swim up in water |
+| `Space` | jump; swim up in water; held in a deep pit, climb out |
+| (steps and stairs) | climbed by walking; the view glides after the body instead of jumping a step at a time |
 | `E` or `Enter` | use: pick up, operate |
-| left mouse button (held) | dig, once you have the tool for it |
-| `L` | torch, once you have one |
+| left mouse button (held) | use the tool in your hand: the spade digs soft ground, the pickaxe also digs into rock and breaks stones loose, the axe chops logs at a chopping block. The tool is seen in your hand and swings with each blow |
+| `1`-`9`, mouse wheel | take a tool in hand (the tools you carry, in the order you found them; the one in your hand is lit in the bar at the bottom) |
+| `I` or `Tab` | the bag: your tools (click one to take it in hand), what you carry, and buttons for **Drink**, **Eat** and the torch |
+| `L` | torch, once you have one (held in your left hand while it burns) |
+| `Q` | drink from the full bottle |
+| `F` | break open a coconut with the pickaxe and eat it; at a burning fire, grill a corn cob and eat it (also **Eat** in the bag) |
+| `W` / `S` at a coconut palm | climb up and down; `Space` lets go |
 | `Esc` | pause menu: resume, options, main menu, return to the start, new game, quit |
 | `F11` | fullscreen on or off |
+| `F12` | screenshot: a PNG in your pictures folder under `Voxelforge` (also works in the editor) |
 
 **Options** has three pages. Changes apply at once and are remembered.
 
 | Page | Contents |
 |---|---|
 | Picture | fullscreen, renderer, resolution, surfel size, quality (low, medium, high), single rendering switches (shadows, ambient occlusion, contact shading, reflections, surface detail, grass and leaves, grass shadows, smooth edges, mist, motion blur, depth of field, animal fur) and brightness. The collapsed "Fur coat" section adds density, strand length and opacity (defaults: 5 / cell, 40 mm, 0.9) |
-| Time | the time of day: follow the story (default) or pick any time. It changes the look only; the story's evening goes on as before |
-| Sound | music, effects and voice volume, and 3D audio for headphones ([Sound](#sound)) |
+| Time | the time of day: follow the story (default) or pick any time. It changes the look only; the story's day goes on as before |
+| Sound | music, effects and voice volume, the music track, and 3D audio for headphones ([Sound](#sound)) |
 
 **Resolution** is how many pixels the 3D view is drawn with, as a share of the
 screen's width and height: 0.2, 0.25, 0.35, 0.5, 0.75 or 1 (the slider shows the
@@ -43,18 +50,22 @@ resolution. Lower is faster and blurrier. The default is 1 on a computer and 0.2
 on a phone. It takes effect when you let go of the slider, and the quality presets
 leave it alone. `VF_RENDER_SCALE` (0.2 to 1) overrides it for one run.
 
-**Grass and leaves** draws the ground grass cards, the near-field virtual blades
-and the leaf tufts. The blades and tufts trace rays for every grass and leaf
-pixel: on the Adreno 810 switching it on takes a meadow view from about 24 to 10
-frames a second.
+**Grass and leaves** (on by default, off in the low preset) draws the ground
+grass cards, the near-field virtual blades and the leaf tufts. Switching it off
+is a large speed gain: the blades and tufts trace rays for every grass and leaf
+pixel (on the Adreno 810 switching it on takes a meadow view from about 24 to 10
+frames a second).
 
-**Surfel size** (0.5 to 2) grows or shrinks the surfel disks of the *Surfels* and
-*3DGS* renderers: small is crisper but can leave gaps, large is softer. **Animal
+**Surfel size** (0.5 to 2) grows or shrinks the surfel disks of the *Surfels*,
+*3DGS* and *Hybrid* renderers: small is crisper but can leave gaps, large is
+softer. **Animal
 fur** draws the coats of the animals; the low preset switches it off.
 
-**Renderer:** *Surfels* is the default. *3DGS* draws the same surfels with a
-transmittance composite and is slightly slower. *Voxels* raymarches the voxel
-world; it is about three times slower, and a lamp that should be dark can still
+**Renderer:** *Surfels* is the default. *3DGS* fades voxels with few neighbours
+into soft Gaussians and draws posts and rails as long splats along them; *Hybrid*
+has the same soft rims but keeps posts and rails as solid voxel faces. Both are
+slightly slower than *Surfels*, and changing to or from *3DGS* reloads the
+world. *Voxels* raymarches the voxel world; it is about three times slower, and a lamp that should be dark can still
 glow on one side there. The quality presets leave the renderer alone.
 
 If fullscreen shows no picture for two seconds (seen now and then on a
@@ -65,18 +76,29 @@ window straight away.
 The game pauses when the window loses focus. The editor (sidebar, brush, editor
 hotkeys, AI panel) is not available while playing.
 
-**Story:** you wash ashore in the evening and must light the lighthouse before
-a passing ship is gone. This page does not give away how.
+**Story:** you wash ashore in the morning and must light the lighthouse for a
+ship that passes at dusk. This page does not give away how.
 
-The evening starts at 17:00 and one game minute passes every three seconds: the
-sun sets after three minutes, it is fully dark after about four and a half, and
-the night holds from 20:00 (nine minutes in).
+**Tools.** The pickaxe digs holes into the volcano and other rock (`hard`
+surfaces); every third blow breaks a stone loose, for the well. Rock in
+buildings and the lighthouse can not be dug. A tool is never used on an animal:
+the player says that he does not do such things.
+
+**Staying alive:** the water of your well lies too deep to reach by hand, so the
+bottle needs a rope. Besides the coconuts, you can chop logs with the axe at the
+chopping block, lay and light a fire with them (it takes a torch to light it; one
+laying burns six minutes) and grill the corn that grows by the cottage. None of
+this is required for the story, but it feeds you.
+
+The day starts at 07:00 and one game minute passes every three seconds. After
+about half an hour it reaches dusk (17:45) and holds there until the great lamp
+is lit; then night falls. If you reach the lamp early, you can rest until dusk.
 
 ## Saves
 
 | What | Where |
 |---|---|
-| progress, inventory, position, time of day | `scenery/<name>/saves/slot1/save.json` |
+| progress, inventory, position, time of day, logs and how long the fire burns | `scenery/<name>/saves/slot1/save.json` |
 | dug and painted voxels | `scenery/<name>/saves/slot1/edits.vxw` |
 | display settings | `scenery/<name>/saves/settings.json` |
 
@@ -97,22 +119,32 @@ stops with a message naming the broken entry.
 |---|---|
 | `title`, `intro` | the main menu's heading and the opening panel |
 | `spawn` | `pos` (feet) and `yaw` in degrees (0 = east, 90 = north) |
-| `clock` | `start` and `stop` (`"HH:MM"`), `secondsPerMinute`. Without it the sun stays where the scenery puts it |
+| `clock` | `start` and `stop` (`"HH:MM"`), `secondsPerMinute`; the day holds at `stop`. `night` (optional): where a called night ends up. Without a clock the sun stays where the scenery puts it |
 | `player` | optional overrides: `height`, `radius`, `eye`, `walkSpeed`, `runSpeed`, `jumpSpeed`, `gravity`, `stepHeight`, `waterLevel` |
+| `needs` | `thirstMinutes` (18), `hungerMinutes` (25), `refillMinutes` (20): real minutes of play until a meter is empty, at first and after a drink or meal. Without the block there are no meters. An empty meter ends the game and sets the save aside. `thirstVoice`, `hungerVoice` are spoken with the warnings |
+| `quarry` | `mats` (terrain materials), `strikes` (per stone), `need`: with the `pick` ability, blows on those materials give stones |
+| `well` | `ground`, `sand` (materials), `radius` (inside the wall), `stone` (its material), `waterLevel`, `rings`: a hole dug on `ground` until water shows becomes the well; each ring costs an equal share of the quarry's `need`; `voice` is spoken when it is finished. `needs` (flags, e.g. `item:rope`), `missing`, `missingVoice`: what the finished well still asks for before the bottle can be filled, and what is said while it is missing |
+| `chop` | `ability` (granted by an item, default `chop`), `strikes` (per log), `need` (most logs carried), `blocks[]` (`pos`, `radius`): with the ability, blows at a block give logs; the wood is only counted, nothing is cut out of the world |
+| `fire` | `pos`, `radius` (how near counts as at the fire), `logs` (laid at once), `burnMinutes` (real minutes one laying burns), `needs` (flags to light it, e.g. `item:torch`), `missing` (text), `region`: the flames are a region of the scenery, painted lit while the fire burns and back when it is out, so they glow and give light like a lamp. Authored by `tools/isle_campfire.py` |
+| `climbables[]` | `base` (foot), `height`, `radius`: trunks that can be climbed |
+| `table`, `barrel` | `pos`, `radius`: the kitchen's table (eat and drink) and water barrel (keeps one bottleful) |
 | `reach` | how far the player can use and dig (m) |
-| `dig.diameter` | size of one spade stroke (m) |
-| `surfaces[]` | per material id: `name` (counted when dug), `sound` (`sand`, `grass`, `wood`, `stone`), `diggable` |
+| `dig` | `diameter` (one spade stroke, m), `pickDiameter` (one blow of the pickaxe), `animalRefusal` (what is said when a tool is swung at an animal) |
+| `surfaces[]` | per material id: `name` (counted when dug), `sound` (`sand`, `grass`, `wood`, `stone`), `diggable` (the spade takes it), `hard` (rock: only the pickaxe takes it) |
 | `props[]` | `id`, `file` (a micro `.vxw` in the scenery), `pos` (centre of the base), `yaw`, `tilt` (about X), `scale`. Props exist only in the game, not in `world.json` |
 | `machines[]` | `layer` (a micro layer of `world.json`), `runsWhen` (flag), `brokenFile`: until the flag holds, the broken file stands in its place, still |
-| `items[]` | `id`, `prop`, `name`, `prompt`, `message`, `voice`, `grants` (`dig`, `compass`, `torch`), `buried` (can only be taken once it is dug out), `effects` |
-| `interactables[]` | `id`, `pos`, `radius`, `prompt`, `needs` (flags), `missing` (text), `missingVoice`, `effects` |
+| `items[]` | `id`, `prop`, `name`, `prompt`, `message`, `voice`, `grants` (`dig`, `compass`, `torch`, `pick`), `buried` (can only be taken once it is dug out), `meal` (opened with the pickaxe and eaten; back after `refillMinutes`), `tool` (the ability it grants that makes it a tool: `dig`, `pick`, `chop`), `toolName` (what the bag calls it), `held` (a micro file of the model in the hand; its grip is at the bottom, its haft along `+y`, its edge towards `+z`; see `tools/isle_micro.py`), `cook` (a meal that is grilled at a burning fire instead, F; needs `meal` and a `fire` block), `eat` (text shown when eaten), `effects` |
+| `interactables[]` | `id`, `pos`, `radius`, `prompt`, `needs` (flags), `missing` (text), `missingVoice`, `dusk` (only at the clock's `stop`; earlier, the player is offered a rest), `effects` |
 | `audio` | sounds, music, speech and placed sounds; see [Sound](#sound) |
 | `regions[]` | `id`, `min`, `max`, `lit`, `unlit`: a new game paints `lit` voxels in the box to `unlit`; the `light` effect paints every `unlit` voxel in the box to `lit` |
 | `marks[]` | painted onto the ground at a new game: `shape` (`cross`, `disk`), `center`, `half` (arm length or radius), `width` (cross arm), `mat` |
 | `objectives[]` | `text`, `until` (flag), optional `marker` for the compass |
 
 Flags: `item:<id>` is set by picking an item up, `done:<id>` by finishing an
-interaction, `won` by the `win` effect. Each effect is a one-key object:
+interaction, `won` by the `win` effect. The survival rules set `done:wellsite`,
+`done:well`, `done:drink`, `done:stones`, `done:picked`, `done:eat`, `done:wood`
+(the first log) and `done:fire` (the first fire), and `fire:lit` while a fire
+burns (an emitter may wait for it). Each effect is a one-key object:
 
 | Effect | Value |
 |---|---|
@@ -123,9 +155,11 @@ interaction, `won` by the `win` effect. Each effect is a one-key object:
 | `voice` | a line of `audio.voices` to speak |
 | `message` | text to show |
 | `win` | the text of the final panel |
+| `drink`, `eat` | `""`: refill thirst or hunger |
 
-Moving the sun does not recompute the baked sun shadows: they stay those of the
-time the world was loaded.
+With a day clock the sun shadows follow the sun (see
+[rendering.md](rendering.md#moving-sun-shadows-sun_relightcomp)); they are baked
+when the world loads and retested a slice per frame after that.
 
 ## Lights and moving things in a scenery
 
@@ -146,11 +180,11 @@ These are scenery features, visible in the editor too.
   small rigid walker), `spin ax ay az degreesPerSecond`, or
   `soar radius speed startDegrees` (circles in the air, flapping now and then;
   the model faces `+Z` with its wings along `X`).
-- At most 32 micro objects can be visible, counting those of `world.json` and
+- At most 160 micro objects can be visible, counting those of `world.json` and
   the game's props.
 
 LighthouseIsle's own micro objects are written by `tools/isle_micro.py`
-(animals, wind wheel, cog) and `tools/isle_prop_colors.py` (prop colours); its
+(animals, wind wheel, cog, and the rope, axe, chopping block and corn) and `tools/isle_prop_colors.py` (prop colours); the fire pit by `tools/isle_campfire.py`; its
 lighthouse and windmill by `tools/isle_nature.py`; the rucksack by
 `tools/isle_backpack.py`; one building, its parts and its textures by
 `tools/isle_genhouse.py`.
@@ -159,12 +193,14 @@ lighthouse and windmill by `tools/isle_nature.py`; the rucksack by
 
 Castaway plays recorded effects, quiet music and spoken lines: footsteps by
 surface, digging, doors and machines, waves, sheep, goats and gulls calling from
-where they stand, the creaking wind wheel, a radio transmission and the player's
+where they stand, the creaking wind wheel, the keeper's cassette and the player's
 remarks. Where each file comes from is listed in
 `scenery/LighthouseIsle/audio/CREDITS.md`.
 
-**Options > Sound:** music, effects and voice volume, and **3D audio
-(headphones)**. With 3D audio, sounds in the world are rendered binaurally with
+**Options > Sound:** music, effects and voice volume, the **music track** and
+**3D audio (headphones)**. *Automatic* plays the title theme in the menus, the
+exploring piece in play and the ending piece after the win; picking one of the
+three keeps it playing everywhere. With 3D audio, sounds in the world are rendered binaurally with
 measured head responses by the binauraliser of the
 [Spatial Audio Framework](https://github.com/leomccormack/Spatial_Audio_Framework)
 (the engine of the SPARTA binauraliser plug-in); switched off, they pan in
@@ -181,11 +217,11 @@ float stereo at 44.1 kHz.
 
 | Key | Meaning |
 |---|---|
-| `sounds` | name to a list of files (variants, one picked each time). A name without files keeps the synthesised sound |
+| `sounds` | name to a list of files (variants, one picked each time). A name without files keeps the synthesised sound (`chop` and the looping `crackle` of the fire are synthesised only) |
 | `music` | `title`, `explore`, `win`: pieces that cross-fade with the screen and the quest |
 | `voices` | line id to file; used by the `voice` effect, an item's `voice` and an interaction's `missingVoice` |
 | `intro` | the line read with the intro panel |
-| `emitters[]` | a placed sound: `sound`, either `layer` (a micro layer; the sound follows it) or `pos`, `loop: true` or `every: [min, max]` seconds, `near` / `far` (full volume / silent, metres), `gain`, `when` (flag) |
+| `emitters[]` | a placed sound: `sound`, either `layer` (a micro layer; the sound follows it) or `pos`, `loop: true` or `every: [min, max]` seconds, `near` / `far` (full volume / silent, metres), `gain`, `when` (flag, e.g. `fire:lit`) |
 
 Files are paths inside the scenery folder (WAV, FLAC or MP3). The effects and
 music are rebuilt from their sources with `tools/make_sounds.py`; the spoken
@@ -197,7 +233,7 @@ lines (`audio/lines.json`) with `tools/make_voices.py` and CosyVoice.
 ninja -C build check
 ```
 
-This runs the rule unit tests (`tests/test_game_*.cpp`, among others) and
+This runs the unit tests (the game rules are in `tests/test_game_*.cpp`) and
 `tests/game_check.py`, which plays `tests/game/smoke.script` headlessly with a
 temporary save folder and checks that the scenery is left untouched. A script
 (`VF_GAME_SCRIPT=file`) drives the game at a fixed 60 Hz; its commands are
@@ -224,6 +260,6 @@ Creature behaviour that reacts to the player beyond stepping round them,
 falling objects, gamepad input, more than one save slot in the menu, levels
 larger than the 102.4 m world, and packaged builds.
 
-Known rough edges: sun shadows do not move with the clock; shadows baked for a
+Known rough edges: shadows baked for a
 prop remain until the next world rebuild after it is picked up; the torch does
 not cast shadows.

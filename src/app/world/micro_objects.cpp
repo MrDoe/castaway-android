@@ -12,11 +12,14 @@
 // pool, no live-edit overlay. A carve through the base world cannot disturb it,
 // and it cannot be resampled onto the world lattice by accident (guarded in
 // layered_world.cpp).
+#include "game/player.hpp"
 #include "app/app.hpp"
 
 #include "voxel/micro_mesh.hpp"
+#include "voxel/surfelize.hpp"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -57,6 +60,25 @@ uint64_t fileStamp(const std::string& path)
 
 } // namespace
 
+
+// Each corner's sun, as the surfel bake would see it at that place, into the
+// reserved byte of its record. Corners within 4 cm share the answer.
+void App::bakeMeshSun(std::vector<glm::vec4>& verts) const
+{
+    const glm::vec3 sun = glm::vec3(m_sunDir);
+    std::map<std::array<int, 3>, float> known;
+    for (glm::vec4& v : verts) {
+        const glm::vec3 p = glm::vec3(v);
+        const glm::ivec3 q = glm::ivec3(glm::round(p * 25.0f));
+        const std::array<int, 3> key { q.x, q.y, q.z };
+        auto it = known.find(key);
+        if (it == known.end())
+            it = known.emplace(key, vf::voxel::bakedSunVisibility(m_layers.field(), p, sun))
+                     .first;
+        v.w = glm::uintBitsToFloat(
+            vf::voxel::meshVertexSun(glm::floatBitsToUint(v.w), it->second));
+    }
+}
 
 // Load every enabled micro layer and hand the resulting worlds to the GPU pass.
 // Called at startup and on every world reload (a manifest edit can add, remove
@@ -283,8 +305,19 @@ void App::loadMicroObjects()
                         // a mesh world), which renders flat grey. Resolve the
                         // material and AO once per vertex at load, where the
                         // search can be widened and a miss counted.
+                        // A DOOR takes the sun as the wall beside it does:
+                        // baked from the exact world, per vertex. The coarse
+                        // volume the shader can march (0.4 m) only painted
+                        // blobs on it. The drawn copy is cut finer for that.
+                        // Furniture marked "baked" takes the same path.
+                        const bool bakeSun = (l.behaviour.rfind("hinge", 0) == 0 ||
+                                              l.behaviour.rfind("baked", 0) == 0) &&
+                                             m_layers.loaded();
+                        vf::voxel::MicroMesh drawn = mesh;
+                        if (bakeSun)
+                            vf::voxel::subdivideMicroMesh(drawn, 0.09f);
                         vf::voxel::MeshAppearanceStats ast;
-                        vf::voxel::assignMicroMeshAppearance(field, mesh, &ast);
+                        vf::voxel::assignMicroMeshAppearance(field, drawn, &ast);
                         if (ast.missed > 0)
                             spdlog::warn("micro: '{}' {} of {} mesh vertices had "
                                          "no rest solid within 2 cells - they keep "
@@ -299,9 +332,11 @@ void App::loadMicroObjects()
                         // were shifted into above, so `microRebone` (R*p + t)
                         // poses a vertex against the same joints the shading
                         // lookups use.
-                        std::vector<glm::vec4> verts(mesh.rest.size());
-                        for (size_t vi = 0; vi < mesh.rest.size(); ++vi)
-                            verts[vi] = vf::voxel::meshVertexRecord(mesh, vi, offset);
+                        std::vector<glm::vec4> verts(drawn.rest.size());
+                        for (size_t vi = 0; vi < drawn.rest.size(); ++vi)
+                            verts[vi] = vf::voxel::meshVertexRecord(drawn, vi, offset);
+                        if (bakeSun)
+                            bakeMeshSun(verts);
                         pendingMeshes.emplace_back(size_t(microWorldCount),
                                                    std::move(verts));
                         md.deformedVerts = mesh.rest;
@@ -511,6 +546,8 @@ void App::loadMicroObjects()
             if (b.kind == vf::voxel::MicroBehaviour::Kind::Grazer) {
                 b.pivot = layerPivotWorld(oc.layerFile, b.pivot) ? b.pivot
                                                                  : oc.aabbMin;
+            } else if (b.kind == vf::voxel::MicroBehaviour::Kind::Hinge) {
+                b.pivot = glm::vec3(b.hinge.x, oc.aabbMin.y, b.hinge.y);
             } else {
                 // rotors and flyers turn about the middle of their cells
                 const vf::voxel::MicroField& f = m_microFields[i];
@@ -536,9 +573,12 @@ void App::loadMicroObjects()
             b.heading = was.heading;
             b.wander = was.wander;
             b.offset = was.offset;
+            b.homeOffset = was.homeOffset;
             b.rot = was.rot;
             b.angle = was.angle;
             b.airTime = was.airTime;
+            b.open = was.open; // a door stays as it was left
+            b.swing = was.swing;
         }
         // A manifest-issued POSE (rigged movement) overrides the gait: the
         // bones hold the authored rotations.
@@ -664,6 +704,17 @@ void App::loadMicroObjects()
             worlds[i].rig = {};
     }
     m_microSvoPass.setMicroWorlds(worlds);
+    // Static objects lit from what is baked per vertex; nothing writes their
+    // row again, so once is enough. ("baked" or "baked indoors" in world.json.)
+    m_microFurniture.clear();
+    for (size_t i = 0; i < m_microBehaviours.size() && i < behaviourFiles.size(); ++i)
+        if (behaviourFiles[i] == "baked indoors")
+            m_microFurniture.push_back(i);
+    for (size_t i = 0; i < m_microBehaviours.size() && i < behaviourFiles.size(); ++i)
+        if (behaviourFiles[i].rfind("baked", 0) == 0)
+            m_microSvoPass.setWorldAnimation(
+                i, glm::vec3(0.f), glm::mat3(1.f), m_microBehaviours[i].pivot, false,
+                behaviourFiles[i] == "baked indoors" ? 2.0f : 1.0f);
     // Upload the mesh side-cars NOW that the worlds are compacted: a world
     // with an empty chunk grid was skipped, so the GPU index is the
     // microWorldCount value recorded at mesh-load time, NOT the manifest
@@ -771,6 +822,32 @@ App::pickMicroObjects(const std::vector<vf::voxel::MicroOccluder>& occ, glm::vec
         best.file = o.layerFile;
     }
     return best;
+}
+
+// Is an animal (a micro object that walks, scuttles or flies) on the ray within
+// maxDist? Found by the object's own behaviour, not by its name.
+bool App::animalOnRay(glm::vec3 ro, glm::vec3 rd, float maxDist) const
+{
+    using Kind = vf::voxel::MicroBehaviour::Kind;
+    for (size_t i = 0; i < m_microOccluders.size() && i < m_microBehaviours.size(); ++i) {
+        const vf::voxel::MicroBehaviour& b = m_microBehaviours[i];
+        const vf::voxel::MicroOccluder& o = m_microOccluders[i];
+        if (!b.active || !o.field || (b.kind != Kind::Grazer && b.kind != Kind::Soar))
+            continue;
+        const glm::vec3 lro = b.toLocal(ro), lrd = b.dirToLocal(rd);
+        const glm::vec3 inv = glm::vec3(1.0f) / lrd;
+        const glm::vec3 t0 = (o.aabbMin - lro) * inv, t1 = (o.aabbMax - lro) * inv;
+        const glm::vec3 tlo = glm::min(t0, t1), thi = glm::max(t0, t1);
+        const float tEnter = glm::max(glm::max(tlo.x, tlo.y), tlo.z);
+        const float tExit = glm::min(glm::min(thi.x, thi.y), thi.z);
+        if (tExit <= glm::max(tEnter, 0.f) || tEnter > maxDist)
+            continue;
+        const vf::voxel::MicroPick p =
+            vf::voxel::pickMicroField(*o.field, o.worldOffset, lro, lrd);
+        if (p.hit && p.dist <= maxDist)
+            return true;
+    }
+    return false;
 }
 
 vf::voxel::WorldAABB App::layerBounds(const std::string& file) const
@@ -1056,6 +1133,35 @@ const std::map<std::string, FreezePose>& freezePoses()
 
 } // namespace
 
+int App::aimedDoor(glm::vec3 ro, glm::vec3 rd, float reach)
+{
+    // steps of half a leaf's thickness (2.5 cm): longer ones pass through an
+    // open door seen at an angle, and the prompt came and went
+    for (float t = 0.1f; t <= reach; t += 0.012f) {
+        const glm::vec3 p = ro + rd * t;
+        for (size_t i = 0; i < m_microBehaviours.size(); ++i)
+            if (m_microBehaviours[i].active &&
+                m_microBehaviours[i].kind == vf::voxel::MicroBehaviour::Kind::Hinge &&
+                microFieldSolidAt(i, p))
+                return int(i);
+        if (worldSolidAt(p))
+            break;
+    }
+    return -1;
+}
+
+void App::toggleDoor(int door)
+{
+    if (door < 0 || size_t(door) >= m_microBehaviours.size())
+        return;
+    const std::string group = m_microBehaviours[size_t(door)].group;
+    const bool open = !m_microBehaviours[size_t(door)].open;
+    for (vf::voxel::MicroBehaviour& b : m_microBehaviours)
+        if (b.active && b.kind == vf::voxel::MicroBehaviour::Kind::Hinge && b.group == group)
+            b.open = open;
+    spdlog::info("door '{}' {}", group, open ? "opening" : "closing");
+}
+
 void App::updateMicroBehaviours(float dt)
 {
     // VF_TRACE_BEHAVIOUR cost accounting: cumulative milliseconds per frame
@@ -1087,6 +1193,7 @@ void App::updateMicroBehaviours(float dt)
     // A behaviour is SUSPENDED while the user manipulates that object (a
     // staged move or a staged rotation): then the transform is the user's,
     // not the animal's.
+    std::string shut; // the door group heard falling shut this frame
     for (size_t i = 0; i < m_microBehaviours.size(); ++i) {
         vf::voxel::MicroBehaviour& b = m_microBehaviours[i];
         if (!b.active)
@@ -1152,10 +1259,30 @@ void App::updateMicroBehaviours(float dt)
 
         // A rotor or a flyer meets neither the ground nor obstacles.
         if (b.kind != vf::voxel::MicroBehaviour::Kind::Grazer) {
+            const float was = b.swing;
+            const glm::mat3 wasRot = b.rot;
             if (!frozen)
                 b.update(dt);
+            // a door waits rather than closing on the player
+            if (b.kind == vf::voxel::MicroBehaviour::Kind::Hinge && b.swing != was &&
+                m_game.active &&
+                vf::game::boxBlocked(
+                    [this, i](const glm::vec3& p) { return microFieldSolidAt(i, p); },
+                    m_game.player.pos, m_game.data.player.radius,
+                    m_game.data.player.height)) {
+                b.swing = was;
+                b.rot = wasRot;
+            }
+            // one thud for all the leaves that close together
+            if (b.kind == vf::voxel::MicroBehaviour::Kind::Hinge && m_game.active &&
+                was > 0.f && b.swing <= 0.f && b.group != shut) {
+                shut = b.group;
+                m_game.audio.play("barn_shut");
+            }
             b.animateBones();
-            m_microSvoPass.setWorldAnimation(i, b.offset, b.rot, b.pivot, true);
+            m_microSvoPass.setWorldAnimation(
+                i, b.offset, b.rot, b.pivot, true,
+                b.kind == vf::voxel::MicroBehaviour::Kind::Hinge);
             if (!b.boneRot.empty())
                 m_microSvoPass.setBoneRotations(i, b.boneRot, b.boneXform);
             if (fi >= 0)
@@ -1196,6 +1323,43 @@ void App::updateMicroBehaviours(float dt)
         if (blockedNow) {
             if (costTrace)
                 ++cBlocked;
+            // EMBEDDED RECOVERY. Probe the pose the animal is STANDING in. If
+            // that is blocked too, turning cannot help: every candidate step
+            // lies inside the same shape. The old response then pinned Graze
+            // with stateT = 0 on EVERY blocked frame, so a goat spawned inside
+            // a hollow tree trunk treadmilled there forever (measured on
+            // LighthouseIsle: goat_1 at (-17.19, 1.1, -12.03) inside the barn
+            // tree's interior, 181/181 frames blocked, 0 m travelled). Find
+            // the nearest free pose and hand it to the behaviour, which walks
+            // there; the refused step is withdrawn. This must come BEFORE the
+            // scan: all 16 scan directions start inside the obstacle.
+            if (!frozen && i < m_microFields.size() &&
+                i < m_microOccluders.size() && !b.escapeValid &&
+                microFootprintBlocked(int(i), prevOffset)) {
+                glm::vec3 target;
+                if (microNearestFreeOffset(int(i), prevOffset, target)) {
+                    b.escapeValid = true;
+                    b.escapeTarget = target;
+                    b.state = vf::voxel::MicroBehaviour::State::Walk;
+                    b.scanValid = false;
+                    spdlog::info("micro: '{}' embedded at ({:+.2f},{:+.2f},"
+                                 "{:+.2f}); walking out to ({:+.2f},{:+.2f})",
+                                 m_microOccluders[i].layerFile,
+                                 double(b.offset.x), double(b.offset.y),
+                                 double(b.offset.z), double(target.x),
+                                 double(target.z));
+                }
+                // Do not accept the step into solid: the recovery starts from
+                // the pose the animal actually occupied.
+                b.offset = prevOffset;
+                b.gait = prevGait;
+            }
+            if (b.escapeValid) {
+                // The recovery owns the pose this frame: update() already
+                // stepped toward the free spot. Do not withdraw, scan or
+                // graze - the App re-probes the pose next frame, and a free
+                // verdict ends the recovery.
+            } else {
             // The animal is touching something. It must TURN AWAY, and the
             // turn must be a TARGET, not a jump: a jump is applied on every
             // frame while the obstacle is still there, so the heading
@@ -1349,8 +1513,10 @@ void App::updateMicroBehaviours(float dt)
                 b.state = vf::voxel::MicroBehaviour::State::Graze;
                 b.stateT = 0.0f;
             }
+            } // !b.escapeValid
         } else {
             b.hasHeadingTarget = false;
+            b.escapeValid = false;
             // The cache is NOT dropped here. It is the whole point of the
             // throttle: a turning animal alternates free/blocked frames (the
             // probe position moves every frame), so invalidating on every
@@ -1366,16 +1532,19 @@ void App::updateMicroBehaviours(float dt)
 
         // Pose-aware ground clamp: animate the bones FIRST so the clamp can
         // account for a swinging leg that dips below the rest bottom (the
-        // animal's feet must not sink into the terrain). The transforms are
-        // in the local frame and independent of the lift, so re-running
-        // animateBones after the clamp would be identical.
+        // animal's feet must not sink into the terrain). The bone transforms
+        // are in the ANCHORED frame and independent of the locomotion offset,
+        // so re-running animateBones after the clamp would be identical.
         b.animateBones();
-        // GROUND CLAMP. A walking animal must not sink into the terrain: lift
-        // the body until its lowest SOLID cell clears the highest ground under
-        // the footprint (the max at the four corners is what stops a slope
-        // swallowing the downhill edge). Lift-only on purpose: a dip is not a
-        // hole to fall into, and an object authored on a platform keeps the
-        // height the author gave it.
+        // GROUND CLAMP. A grazing animal stands on the terrain: bring its
+        // lowest SOLID cell to the highest ground under the footprint (the max
+        // at the four corners is what stops a slope swallowing the downhill
+        // edge). `followGround` walkers correct BOTH ways - an animal authored
+        // a little above the heightfield must settle onto it, not hover - and
+        // do so gently so a step in the terrain eases the body instead of
+        // snapping it. `offset.y` is the locomotion channel: it is NOT reset
+        // by the gait bob (which lives in `bodyOffset`), so this correction
+        // accumulates across frames.
         if (i < m_microFields.size() && i < m_microOccluders.size()) {
             const vf::voxel::MicroField& f = m_microFields[i];
             const vf::voxel::MicroOccluder& o = m_microOccluders[i];
@@ -1409,8 +1578,17 @@ void App::updateMicroBehaviours(float dt)
                                         lo.x + (cx ? (hi.x - lo.x) : 0.f),
                                         lo.y + (cy ? (hi.y - lo.y) : 0.f),
                                         lo.z + (cz ? (hi.z - lo.z) : 0.f));
-                                    // rest frame (local): subtract grid origin
-                                    c -= (o.worldOffset + f.origin);
+                                    // The rig's joints and the bone transforms
+                                    // are in the ANCHORED frame (the loader
+                                    // shifted the derived rig by worldOffset).
+                                    // `lo`/`hi` are already world metres, so
+                                    // keep them there: converting c back to
+                                    // the field's local frame made the
+                                    // nearest-bone test pick an arbitrary bone
+                                    // and posedLowest read ~0 instead of the
+                                    // animal's real base height - the clamp
+                                    // then "lifted" a walker that was already
+                                    // standing on the terrain.
                                     int bn = 0;
                                     float bd = 1e9f;
                                     for (int k = 0; k < (int)b.rig.bones.size(); ++k) {

@@ -1,6 +1,8 @@
 # One short run through the game (tests/game_check.py): a new game, the first
 # find on foot, the options, and save and quit.
 settle
+# a new game has switched every lamp off: no light may bounce from them still
+expect bounce current
 wait 0.5
 expect screen playing
 expect noflag item:backpack
@@ -15,6 +17,66 @@ expect prompt backpack
 use
 expect flag item:backpack
 expect played pickup
+# survival: up a coconut palm and down again; low water is not the end yet
+needs 0.08 0.5
+teleport -6.5 0.6 -22.0
+lookat -6.5 4.0 -21.0
+wait 0.3
+expect screen playing
+needs 1.0 0.5
+climb up 2.5
+expect height 2.5 5.0
+climb down 2.4
+wait 0.5
+expect height 0.2 1.4
+
+# camp: the axe in view, chop at the block, light a fire with the torch and grill a cob
+# (carry: take it at once; a real pickup reloads every micro object)
+teleport -7.1 0.7 -17.4
+lookat -7.1 0.6 -18.6
+expect prompt axe
+carry axe
+expect flag item:axe
+teleport -8.0 0.7 -17.0
+lookat -8.0 0.75 -18.2
+dig 3
+expect wood 1
+carry torch
+wood 3
+teleport -6.5 1.4 -14.6
+lookat -6.5 0.95 -16.0
+expect fire off
+use
+wait 0.3
+expect fire on
+expect wood 0
+carry corn_a
+expect flag item:corn_a
+needs 1.0 0.3
+teleport -6.5 1.4 -14.6
+meal
+wait 0.2
+expect flag done:eat
+
+# tools: the bag equips them, the pickaxe digs rock and breaks stones loose, and an
+# animal is never struck
+carry backpack
+carry pickaxe
+expect equipped pickaxe
+menu inventory
+expect screen bag
+menu equip backpack
+expect equipped backpack
+menu close
+expect screen playing
+equip pickaxe
+teleport -4.0 2.4 5.6
+lookat -4.0 2.5 7.0
+dig 3
+expect stones 1
+faceanimal isle_sheep_1
+dig 1
+expect said I don't do
 
 pause
 menu options
@@ -26,10 +88,22 @@ menu timeofday 23:00
 expect timeofday 23:00
 menu timeofday story
 expect timeofday story
+# hybrid draws one-voxel sticks as voxel faces; 3DGS splats everything
+menu renderer hybrid
+settle
+expect renderer hybrid
+expect faces some
 menu renderer 3dgs
-wait 0.2
+settle
+wait 0.3
 expect renderer 3dgs
+expect faces none
 menu renderer surfels
+settle
+expect renderer surfels
+menu track win
+wait 0.2
+expect music win
 expect grass on
 menu toggle grass
 wait 0.2

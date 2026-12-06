@@ -34,7 +34,7 @@
 //   bits  0..7   bone + 1        (0 = unskinned; the `.skin` fallback)
 //   bits  8..15  material        (255 = "no per-vertex material; look it up")
 //   bits 16..23  ambient occlusion (255 = open)
-//   bits 24..31  reserved (per-vertex sun shadow, for a posed mover)
+//   bits 24..31  baked sun, 1 + 0..254; 0 = none (doors have it)
 //
 // The layout is written by `meshVertexWord` (src/voxel/micro_mesh.hpp) and
 // must not drift from it: a shader that decodes the bytes in another order
@@ -55,12 +55,14 @@ layout(location = 1) out vec3 vWorld; // the posed world point (m)
 // is interpolated like any other vertex attribute.
 layout(location = 2) flat out uint vWord;
 layout(location = 3) out float vAo;
+// the baked sun of a door (CPU, from the exact world); -1 = none baked
+layout(location = 4) out float vSun;
 
-// Linear depth, in metres. The depth attachment is this pass's own (the main
-// backend's depth is not touched): it exists only so the mesh occludes ITSELF,
-// and the world/micro boundary stays the distance comparison against gpos that
-// the traced path already uses. A linear scale keeps the two trivially in step.
-const float kMeshDepthScale = 1.0 / 200.0;
+// The depth attachment is this pass's own (the main backend's depth is not
+// touched): it exists only so the mesh occludes ITSELF, and the world/micro
+// boundary stays the distance comparison against gpos that the traced path
+// already uses. kMeshNear is the near clip distance, in metres.
+const float kMeshNear = 0.02;
 
 void main()
 {
@@ -76,6 +78,8 @@ void main()
     const uint word = floatBitsToUint(v.w);
     vWord = word;
     vAo = float((word >> 16) & 0xFFu) * (1.0 / 255.0);
+    const uint sunByte = word >> 24;
+    vSun = sunByte == 0u ? -1.0 : float(sunByte - 1u) * (1.0 / 254.0);
 
     // THE SKINNING: a weighted sum of each bone's rigid transform, evaluated
     // at the REST vertex. The weights are the kernel's, not a stored array, so
@@ -113,9 +117,11 @@ void main()
     const float yc = dot(d, pc.camUp.xyz);
     const float tanHalf = pc.a.x;
     const float aspect = pc.a.y;
-    const float zs = max(zc, 1e-4);
     // The exact inverse of the compute tracer's ray for this pixel, so the
-    // mesh lands on the same pixel a trace of the same surface would.
-    gl_Position = vec4((xc / zs) / (tanHalf * aspect), -(yc / zs) / tanHalf,
-                       zc * kMeshDepthScale, 1.0);
+    // mesh lands on the same pixel a trace of the same surface would. The
+    // HARDWARE divides by zc (it is w): dividing here made every attribute
+    // interpolate straight across the screen, which no one sees on triangles
+    // of a few millimetres and which smeared the barn's metres-long boards
+    // into stripes up close - with holes where a corner was behind the eye.
+    gl_Position = vec4(xc / (tanHalf * aspect), -yc / tanHalf, zc - kMeshNear, zc);
 }

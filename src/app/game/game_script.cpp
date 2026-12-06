@@ -7,11 +7,13 @@
 //   walk X Z [TIMEOUT]     steer there on foot (jumps when stuck)
 //   teleport X Y Z         move the feet (set-up only)
 //   lookat X Y Z           aim the view at a point
+//   screenshot             what F12 does (VF_SCREENSHOT_DIR)
 //   use                    press the use key
 //   dig N                  N spade strokes
 //   clock HH:MM            set the time of day (expect clock FROM TO)
 //   menu ACTION            press a menu button (expect setting NAME on|off,
-//                          expect renderer surfels|voxels|3dgs,
+//                          expect renderer surfels|voxels|3dgs|hybrid,
+//                          expect faces some|none, expect bounce current,
 //                          menu splatsize X, expect splatsize X, expect
 //                          fur on|off)
 //   torch                  press the torch key
@@ -54,6 +56,9 @@ const char* screenName(GameScreen s)
     case GameScreen::ConfirmNew: return "confirm";
     case GameScreen::Win: return "win";
     case GameScreen::Note: return "note";
+    case GameScreen::GameOver: return "gameover";
+    case GameScreen::Rest: return "rest";
+    case GameScreen::Inventory: return "bag";
     }
     return "?";
 }
@@ -177,6 +182,83 @@ GameKeys App::gameScriptKeys(float dt)
             if (done && s.closest > 1.2f)
                 failure = "never reached the animal";
         }
+    } else if (cmd == "faceanimal") {
+        // stand a step away from an animal (a micro layer) and look at it
+        std::string layer;
+        is >> layer;
+        size_t animal = m_microOccluders.size();
+        for (size_t i = 0; i < m_microOccluders.size(); ++i)
+            if (m_microOccluders[i].layerFile == "micro/" + layer + ".vxw")
+                animal = i;
+        glm::vec3 lo, hi;
+        if (!is || !microWorldBounds(animal, lo, hi)) {
+            failure = "faceanimal needs the micro layer of an animal";
+        } else {
+            const glm::vec3 mid = 0.5f * (lo + hi);
+            g.player = {};
+            g.player.pos = glm::vec3(mid.x - 1.4f, lo.y + 0.2f, mid.z);
+            m_camera.pos = g.player.eyePos(g.data.player);
+            const glm::vec3 d = mid - m_camera.pos;
+            m_camera.yaw = std::atan2(d.z, d.x);
+            m_camera.pitch = std::atan2(d.y, std::sqrt(d.x * d.x + d.z * d.z));
+            done = true;
+        }
+    } else if (cmd == "stones") {
+        int n = -1;
+        is >> n;
+        done = n >= 0;
+        if (done)
+            g.state.stones = n;
+        else
+            failure = "stones needs a count";
+    } else if (cmd == "carry") {
+        // takes an item at once, without the walk to it and the reload of the
+        // micro objects that a real pickup costs
+        std::string id;
+        is >> id;
+        std::vector<vf::game::Effect> ignored;
+        done = g.data.item(id) != nullptr;
+        if (done)
+            g.state.collect(g.data, id, ignored);
+        else
+            failure = "carry needs an item of the game";
+    } else if (cmd == "equip") {
+        std::string id;
+        is >> id;
+        done = gameEquip(id);
+        if (!done)
+            failure = "equip needs a tool that is carried";
+    } else if (cmd == "wood") {
+        int n = -1;
+        is >> n;
+        done = n >= 0;
+        if (done)
+            g.state.wood = n;
+        else
+            failure = "wood needs a count";
+    } else if (cmd == "needs") {
+        float thirst = 0.f, hunger = 0.f;
+        is >> thirst >> hunger;
+        done = bool(is);
+        if (done) {
+            g.state.thirst = std::clamp(thirst, 0.f, 1.f);
+            g.state.hunger = std::clamp(hunger, 0.f, 1.f);
+        } else {
+            failure = "needs wants two levels from 0 to 1";
+        }
+    } else if (cmd == "drink") {
+        keys.drink = s.tick == 1;
+        done = s.tick >= 2;
+    } else if (cmd == "meal") {
+        keys.meal = s.tick == 1;
+        done = s.tick >= 2;
+    } else if (cmd == "climb") {
+        // hold forward (or, with "down", back) for the given seconds
+        std::string way;
+        float seconds = 0.f;
+        is >> way >> seconds;
+        keys.move = { 0.f, way == "down" ? -1.f : 1.f };
+        done = s.elapsed >= seconds;
     } else if (cmd == "torch") {
         keys.torch = s.tick == 1;
         done = s.tick >= 2;
@@ -215,6 +297,11 @@ GameKeys App::gameScriptKeys(float dt)
     } else if (cmd == "newgame") {
         gameNewGame();
         done = true;
+    } else if (cmd == "screenshot") {
+        // what F12 does: the frame being made now (VF_SCREENSHOT_DIR)
+        if (s.tick == 0)
+            m_screenshotPending = true;
+        done = s.tick >= 1;
     } else if (cmd == "settle") {
         done = !g.reloadPending && g.worldReady && s.tick >= 10;
     } else if (cmd == "log") {
@@ -260,6 +347,35 @@ GameKeys App::gameScriptKeys(float dt)
                 formatSunTime(g.state.clock, now, sizeof(now));
                 spdlog::info("game script: it is {}", now);
             }
+        } else if (what == "stones") {
+            int n = -1;
+            is >> n;
+            ok = g.state.stones == n;
+            if (!ok)
+                spdlog::info("game script: {} stones", g.state.stones);
+        } else if (what == "said") {
+            std::getline(is >> std::ws, arg);
+            for (const GameMessage& m : g.messages)
+                ok = ok || m.text.find(arg) != std::string::npos;
+        } else if (what == "equipped") {
+            is >> arg;
+            ok = g.state.equipped == arg;
+            if (!ok)
+                spdlog::info("game script: '{}' in hand", g.state.equipped);
+        } else if (what == "tool") {
+            is >> arg;
+            ok = g.state.heldTool(g.data) == arg;
+        } else if (what == "wood") {
+            int n = -1;
+            is >> n;
+            ok = g.state.wood == n;
+            if (!ok)
+                spdlog::info("game script: {} logs", g.state.wood);
+        } else if (what == "fire") {
+            is >> arg;
+            ok = g.state.fireBurns() == (arg == "on");
+        } else if (what == "dead") {
+            ok = g.state.dead();
         } else if (what == "nodig") {
             ok = g.state.resources.empty();
         } else if (what == "solid" || what == "air" || what == "material") {
@@ -291,11 +407,19 @@ GameKeys App::gameScriptKeys(float dt)
         } else if (what == "renderer") {
             // both the stored choice and what the engine actually draws with
             is >> arg;
-            const RenderMode drawn = arg == "voxels" ? RenderMode::Svo
-                                     : arg == "3dgs" ? RenderMode::Dgs
-                                                     : RenderMode::Splats;
+            const RenderMode drawn = arg == "voxels"   ? RenderMode::Svo
+                                     : arg == "3dgs"   ? RenderMode::Dgs
+                                     : arg == "hybrid" ? RenderMode::Hybrid
+                                                       : RenderMode::Splats;
             ok = arg == vf::game::rendererName(g.settings.renderer) &&
                  m_renderMode == drawn;
+        } else if (what == "bounce") { // indirect light of the current lamps
+            is >> arg;
+            ok = arg == "current" && m_bounceSerial == m_baseLightsSerial;
+        } else if (what == "faces") { // voxel-face squares in the surfel bake
+            is >> arg;
+            ok = arg == "some" ? m_exactFaceSurfels > 0
+                               : arg == "none" && m_exactFaceSurfels == 0;
         } else if (what == "resolution") {
             // both the stored choice and the size the engine draws at
             float want = 0.f;

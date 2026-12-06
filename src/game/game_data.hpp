@@ -15,7 +15,7 @@
 namespace vf::game {
 
 struct Effect {
-    enum class Kind { Flag, Light, Sun, Sound, Message, Win, Voice };
+    enum class Kind { Flag, Light, Sun, Sound, Message, Win, Voice, Drink, Eat };
     Kind kind = Kind::Message;
     std::string arg;
 };
@@ -24,7 +24,8 @@ struct SurfaceDef {
     int mat = -1;
     std::string name;
     std::string sound;     // footstep family: "sand", "grass", "wood", "stone"
-    bool diggable = false;
+    bool diggable = false; // the spade takes it
+    bool hard = false;     // rock: only the pickaxe takes it
 };
 
 struct PropDef {
@@ -50,6 +51,69 @@ struct ClockDef {
     float start = 17.f;            // hours
     float stop = 20.f;             // hours; the evening holds here
     float secondsPerMinute = 3.f;  // real seconds per game minute
+    float nightAt = 20.f;          // where a called night ends up (>= stop)
+};
+
+// Thirst and hunger. The meters run from 1 (full) to 0, which ends the game.
+struct NeedsDef {
+    bool enabled = false;
+    float thirstMinutes = 18.f; // real minutes from the start until empty
+    float hungerMinutes = 25.f;
+    float refillMinutes = 20.f; // how long a drink or a meal lasts after that
+    std::string thirstVoice, hungerVoice; // spoken with the warnings
+};
+
+// Rock the pickaxe breaks stones from.
+struct QuarryDef {
+    std::vector<int> mats; // terrain materials that yield
+    int strikes = 3;       // per stone
+    int need = 12;         // no more can be carried
+};
+
+// The well the player builds (game/well.hpp).
+struct WellDef {
+    bool enabled = false;
+    std::vector<int> ground { 0, 1, 8, 2 }; // ground a well may be dug in
+    std::vector<int> sand { 3, 22, 7 };     // where the water would be salty
+    float radius = 0.35f;                   // inside the wall (m)
+    int stone = 35;                         // the wall's material
+    float waterLevel = -0.9f;
+    int rings = 4;
+    std::string voice; // spoken when the wall stands
+    // What the finished well still asks for before it gives water (flags, e.g.
+    // "item:rope"), and what the player is told while one is missing.
+    std::vector<std::string> needs;
+    std::string missing;
+    std::string missingVoice;
+};
+
+// The fire the player lays from logs and keeps burning. Its flames are a region
+// of the scenery (painted lit while it burns), so they give light like a lamp.
+struct FireDef {
+    bool enabled = false;
+    glm::vec3 pos { 0.f };         // the pit
+    float radius = 1.1f;           // how near to it counts as at the fire (m)
+    int logs = 3;                  // laid at once
+    float burnMinutes = 6.f;       // real minutes one laying burns
+    std::vector<std::string> needs; // flags to light it, e.g. "item:torch"
+    std::string missing;           // said when one is missing
+    std::string region;            // RegionDef of the flames: lit while it burns
+};
+
+// A place that can be used again and again (the kitchen's table and barrel).
+struct SpotDef {
+    bool enabled = false;
+    glm::vec3 pos { 0.f };
+    float radius = 0.4f;
+};
+
+// Wood the axe chops loose at a chopping block (hold the left mouse button).
+struct ChopDef {
+    bool enabled = false;
+    std::string ability = "chop"; // granted by an item
+    int strikes = 3;              // blows per log
+    int need = 9;                 // no more can be carried
+    std::vector<SpotDef> blocks;
 };
 
 struct ItemDef {
@@ -58,6 +122,15 @@ struct ItemDef {
     std::vector<Effect> effects;
     bool buried = false; // may only be taken once it is dug out
     std::string note;    // text to read in a panel once taken
+    bool meal = false;   // opened with the pickaxe and eaten; hangs again later
+    bool cook = false;   // a meal that is grilled at a burning fire instead
+    std::string eatMessage; // shown when it is eaten
+    // A tool: it can be equipped (the bag, the number keys, the mouse wheel) and
+    // works when used with the left mouse button. `tool` is the ability it
+    // grants that the use needs ("dig", "pick", "chop"); `toolName` what the bag
+    // calls it when that differs from the item (the spade on the backpack); `held`
+    // is a micro file of the model in the player's hand (empty: not shown).
+    std::string tool, toolName, held;
 };
 
 // A sound with a place in the world: either a micro layer that carries it (an
@@ -89,6 +162,7 @@ struct InteractDef {
     glm::vec3 pos { 0.f };
     float radius = 1.2f;
     std::vector<std::string> needs; // flags, e.g. "item:gascan"
+    bool dusk = false;              // only once the day has reached its stop
     std::vector<Effect> effects;
 };
 
@@ -126,10 +200,19 @@ struct GameData {
     PlayerParams player;
     float reach = 2.8f;
     float digDiameter = 0.7f;
+    float pickDiameter = 0.45f; // one blow of the pickaxe (m)
+    std::string animalRefusal = "I don't do things like that.";
     std::vector<SurfaceDef> surfaces;
     std::vector<PropDef> props;
     std::vector<MachineDef> machines;
     ClockDef clock;
+    NeedsDef needs;
+    QuarryDef quarry;
+    WellDef well;
+    ChopDef chop;
+    FireDef fire;
+    std::vector<Climbable> climbables;
+    SpotDef table, barrel;
     std::vector<ItemDef> items;
     std::vector<InteractDef> interactables;
     std::vector<RegionDef> regions;

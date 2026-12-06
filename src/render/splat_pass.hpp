@@ -89,6 +89,8 @@ public:
     // Kernel tuning: y = Gaussian variance sigma2 (normalized disk units),
     // z = quad half-size. x = buried flag, managed via setBuried (not
     // setParams); the global opacity lives in uSplat2.y (VF_SPLAT_OPACITY).
+    // Peak alpha of a disk's Gaussian: 0.9 in the editor, 1 while playing.
+    void setOpacity(float v) { m_opacity = v; }
     void setParams(float sigma2, float extent)
     {
         m_params.y = sigma2;
@@ -195,6 +197,11 @@ public:
 
     size_t surfelCount() const { return m_count; }
     uint32_t waterStart() const { return m_waterStart; }
+    // For the relight pass: the surfel buffer, the slots that carry a baked
+    // sun shadow (all before the water), and a count of CPU rewrites of them.
+    VkBuffer surfelBuffer() const { return m_surfelBuf; }
+    uint32_t sunSlots() const { return m_waterStart; }
+    uint64_t surfelGeneration() const { return m_surfelGeneration; }
     const Image3D& depthImage() const { return m_depth; }
 
 private:
@@ -229,6 +236,7 @@ private:
     VkDescriptorPool m_pool = VK_NULL_HANDLE;
     VkDescriptorSet m_set = VK_NULL_HANDLE;
     VkPipeline m_skyPipe = VK_NULL_HANDLE;
+    VkPipeline m_skyFlatPipe = VK_NULL_HANDLE; // the same, for rendering without depth
     VkPipeline m_prepassPipe = VK_NULL_HANDLE;
     VkPipeline m_opaqueBasePipe = VK_NULL_HANDLE;
     // --mode 3dgs OIT pipelines: sky->backdrop (1 attachment) and the
@@ -402,6 +410,7 @@ private:
     void refreshEnvCache();
     glm::vec4 m_params { 0.0f, 0.5f, 1.02f, 0.0f };
     float m_radiusScale = 1.0f;
+    float m_opacity = 0.9f;
     float m_splatEdgeStart = 0.0f;
     float m_splatSealAlpha = 0.0f;
     float m_softRims = 0.0f;
@@ -411,6 +420,7 @@ private:
 
     size_t m_count = 0;
     uint32_t m_waterStart = 0;
+    uint64_t m_surfelGeneration = 0;
     // Paged opaque layout: chunk c owns slots [m_chunkStart[c], +m_chunkCount[c])
     // inside a capacity of m_chunkCap[c]; [m_opaqueCap, ...) holds the LOD ring
     // and water tail regions (absolute ranges shifted on relayout). Empty

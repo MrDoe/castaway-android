@@ -139,25 +139,70 @@ float microMapWorld(int w, vec3 p, float voxel, int gridN, uint gridBase)
 
 float microVoxelSize()
 {
-    float v = 1e30;
-    for (int w = 0; w < wt.uWorldInfo.x && w < MAX_MICRO_WORLDS; ++w)
-        v = min(v, wt.uWorlds[w].geo.x);
-    return v > 1e29 ? 0.005 : v;
+    const float v = intBitsToFloat(wt.uWorldInfo.y);
+    return v > 1e29 || v <= 0.0 ? 0.005 : v;
 }
 
-// Union of every micro world. Because each world contributes a DISTANCE, the
-// union is simply the minimum - no nearest-world ordering or bookkeeping is
-// needed, and a point in the world's air but inside the vase picks the vase up
-// for free. The floor keeps a far-away world's contribution from producing a
-// zero step that would livelock the trace.
+// WHICH worlds microMap evaluates, one bit each. A query first selects the
+// worlds it can meet at all; evaluating every object on the map at every step
+// of every ray made the cost grow with the number of objects anywhere.
+// 160 worlds = five words (MAX_MICRO_WORLDS, micro_rig.glsl)
+uint gMicroMask[5] = uint[5](0u, 0u, 0u, 0u, 0u);
+void microClearMask() { for (int k = 0; k < 5; ++k) gMicroMask[k] = 0u; }
+
+// The frame and the box a world is sampled in (see microMapWorld).
+bool microNearWorld(int w, vec3 p, float margin)
+{
+    if (!microWorldIsMesh(w))
+        p = microShadeToBaked(w, p);
+    const float g = margin + microReach(w);
+    return all(greaterThan(p, wt.uWorlds[w].lo.xyz - g)) &&
+           all(lessThan(p, wt.uWorlds[w].hi.xyz + g));
+}
+
+// Select the worlds within `margin` of a point.
+void microSelectNear(vec3 p, float margin)
+{
+    microClearMask();
+    for (int w = 0; w < wt.uWorldInfo.x && w < MAX_MICRO_WORLDS; ++w)
+        if (wt.uWorlds[w].arot0.w < 0.5 && microNearWorld(w, p, margin))
+            gMicroMask[w >> 5] |= 1u << (w & 31);
+}
+
+// Select the worlds whose box a ray passes through within maxDist.
+void microSelectRay(vec3 ro, vec3 rd, float maxDist)
+{
+    microClearMask();
+    for (int w = 0; w < wt.uWorldInfo.x && w < MAX_MICRO_WORLDS; ++w) {
+        if (wt.uWorlds[w].arot0.w > 0.5)
+            continue; // static and baked: no live shadow or AO from it
+        vec3 o = ro, d = rd;
+        if (!microWorldIsMesh(w)) {
+            o = microShadeToBaked(w, ro);
+            d = microDirToBaked(w, rd);
+        }
+        d = mix(d, vec3(1e-7), lessThan(abs(d), vec3(1e-7)));
+        const float g = microReach(w) + 2.0 * wt.uWorlds[w].geo.x;
+        const vec3 ta = (wt.uWorlds[w].lo.xyz - g - o) / d;
+        const vec3 tb = (wt.uWorlds[w].hi.xyz + g - o) / d;
+        const vec3 tn = min(ta, tb), tf = max(ta, tb);
+        if (min(min(tf.x, tf.y), min(tf.z, maxDist)) >=
+            max(max(tn.x, tn.y), max(tn.z, 0.0)))
+            gMicroMask[w >> 5] |= 1u << (w & 31);
+    }
+}
+
+// Union of the SELECTED micro worlds. Each contributes a DISTANCE, so the union
+// is simply the minimum.
 float microMap(vec3 p)
 {
     float d = 1e30;
-    for (int w = 0; w < wt.uWorldInfo.x && w < MAX_MICRO_WORLDS; ++w) {
-        float voxel = wt.uWorlds[w].geo.x;
-        d = min(d, microMapWorld(w, p, voxel, int(wt.uWorlds[w].geo.y),
-                                 wt.uWorlds[w].base.x));
-    }
+    for (int k = 0; k < 5; ++k)
+        for (uint bits = gMicroMask[k]; bits != 0u; bits &= bits - 1u) {
+            const int w = k * 32 + findLSB(bits);
+            d = min(d, microMapWorld(w, p, wt.uWorlds[w].geo.x,
+                                     int(wt.uWorlds[w].geo.y), wt.uWorlds[w].base.x));
+        }
     return d;
 }
 
@@ -440,6 +485,9 @@ bool microTrace(vec3 ro, vec3 rd, float tMax, out float tHit, out int outWorld)
 // to the other's buffers, which is exactly the separation this pass keeps.
 float microVisibility(vec3 ro, vec3 rd, float maxDist)
 {
+    microSelectRay(ro, rd, maxDist);
+    if ((gMicroMask[0] | gMicroMask[1] | gMicroMask[2] | gMicroMask[3] | gMicroMask[4]) == 0u)
+        return 1.0; // nothing on the way
     // ESCAPE THE SURFACE FIRST. The traced hit point sits fractionally INSIDE
     // the solid (the bisection keeps the inside sample), so a visibility ray
     // started there reads d < 0 on its very first step and returns "fully
@@ -551,6 +599,7 @@ float skyVisibilitySvo(vec3 p, vec3 bent)
 
 vec3 microNormal(vec3 p, float e)
 {
+    microSelectNear(p, 0.2);
     vec3 g = vec3(microMapShade(p + vec3(e, 0, 0)) - microMapShade(p - vec3(e, 0, 0)),
                   microMapShade(p + vec3(0, e, 0)) - microMapShade(p - vec3(0, e, 0)),
                   microMapShade(p + vec3(0, 0, e)) - microMapShade(p - vec3(0, 0, e)));
@@ -566,6 +615,7 @@ vec3 microNormal(vec3 p, float e)
 // as flat.
 void microAO(vec3 p, vec3 n, out float ao, out vec3 bent)
 {
+    microSelectNear(p, 0.2);
     const float rad[3] = float[3](0.006, 0.018, 0.05);
     vec3 tv = cross(n, vec3(0.0001, 1.0, 0.0001));
     vec3 tang = normalize(tv);
@@ -590,6 +640,9 @@ void microAO(vec3 p, vec3 n, out float ao, out vec3 bent)
     bent = normalize(bd);
 }
 
+float gMeshSun = -1.0; // set by micro_mesh.frag; -1 = march the coarse world
+float gMeshAo = -1.0;  // the vertex occlusion baked at load; -1 = none
+
 // The LIGHTING of a micro surface, from what the path already resolved: the
 // visible world point `p`, the point the FIELD's occlusion queries are made at
 // (`occlP` - the rest point for a rasterised mesh, `p` for a traced one), the
@@ -602,6 +655,16 @@ vec3 shadeMicroLit(int w, vec3 p, vec3 occlP, vec3 n, vec3 rd, vec3 alb, vec2 rr
                    uint mId)
 {
     const float vs = microVoxelSize();
+    // A DOOR is a large flat thing standing in the open, and from before it, it
+    // fills the screen: marching for each of its pixels cost 40 ms a frame at
+    // 2560x1600. It takes what is baked instead - the sun from the world and
+    // the occlusion by its own braces. (Its own cast shadows changed under 1%
+    // of its pixels and cost 10 ms.)
+    const bool door = wt.uWorlds[w].arot0.w > 0.5;
+    // The furniture of the barn's room takes the doors' path too (arot0.w = 2),
+    // and is lit as indoors with soft lamp shadows, like the walls round it.
+    const bool indoorProp = wt.uWorlds[w].arot0.w > 1.5;
+    gSoftLampShadows = indoorProp;
     // The sun is occluded by BOTH worlds: the micro worlds (self-shadow and
     // micro-to-micro) and the main world's coarse heightfield + object volume.
     // Two binary contributions multiplied is the same verdict the splat
@@ -610,10 +673,19 @@ vec3 shadeMicroLit(int w, vec3 p, vec3 occlP, vec3 n, vec3 rd, vec3 alb, vec2 rr
     float sh = 1.0;
     if ((gRenderFlags & 2) != 0)
 #ifdef VF_MICRO_CHEAP_LIGHT
-        sh = worldShadow(p + n * (1.0 * vs), kSunDir);
+        sh = gMeshSun >= 0.0 ? gMeshSun : worldShadow(p + n * (1.0 * vs), kSunDir);
 #else
-        sh = softShadow(occlP + n * (1.0 * vs), kSunDir) *
-             worldShadow(p + n * (1.0 * vs), kSunDir);
+    {
+        sh = door ? 1.0 : softShadow(occlP + n * (1.0 * vs), kSunDir);
+        const vec3 from = p + n * (1.0 * vs);
+        // A door is right against the wall: the coarse world this can march
+        // painted it with blobs the wall does not have. Its mesh carries the
+        // sun baked from the exact world instead.
+        if (door && gMeshSun >= 0.0)
+            sh *= gMeshSun;
+        else
+            sh *= worldShadow(from, kSunDir);
+    }
 #endif
 
     float ao = 1.0;
@@ -624,16 +696,27 @@ vec3 shadeMicroLit(int w, vec3 p, vec3 occlP, vec3 n, vec3 rd, vec3 alb, vec2 rr
 
     float enclosed = 0.0;
 #else
-        microAO(occlP, n, ao, bent);
+        if (door && gMeshAo >= 0.0)
+            ao = gMeshAo;
+        else
+            microAO(occlP, n, ao, bent);
 
-    float enclosed = 1.0 - ((gRenderFlags & 256) != 0 ? skyVisibilitySvo(p, bent) : 1.0);
+    float enclosed =
+        1.0 - ((gRenderFlags & 256) != 0 && !door ? skyVisibilitySvo(p, bent) : 1.0);
 #endif
-    enclosed = max(enclosed, aoShEnclosure(ao, sh));
+    if (indoorProp)
+        enclosed = 0.95;
+    gSoftLampNormal = n;
+    // A door stands in the open: its fine grain's occlusion in shade is not a
+    // cave, and counting it as one took the blue sky out of the wall's shadow.
+    if (!door)
+        enclosed = max(enclosed, aoShEnclosure(ao, sh));
     float skyAmb = mix(1.0, 0.16, enclosed);
     float skyIbl = mix(1.0, 0.04, enclosed);
 
     float ndl = max(dot(n, kSunDir), 0.0);
-    vec3 amb = skyIrradiance(bent) * (0.28 + 0.30 * ao) * skyAmb;
+    vec3 amb = skyIrradiance(bent) * (0.12 + 0.14 * ao)
+               * (1.0 + 0.8 * clamp(n.y, 0.0, 1.0)) * skyAmb * dayAmbient(enclosed);
     amb += moonLight(n, ao) * skyAmb;
     vec3 irr = irradianceVolume(p);
     float fold = clamp(-n.y, 0.0, 1.0);
@@ -650,7 +733,7 @@ vec3 shadeMicroLit(int w, vec3 p, vec3 occlP, vec3 n, vec3 rd, vec3 alb, vec2 rr
     vec3 F = fresnelSchlick(vec3(f0b), vdh);
     float fAvg = clamp((F.r + F.g + F.b) / 3.0, 0.0, 1.0);
     vec3 spec = pbrSpec(n, V, kSunDir, vec3(f0b), rough);
-    vec3 ibl = iblContribution(n, V, vec3(f0b), rough) * (0.28 + 0.30 * ao) * skyIbl;
+    vec3 ibl = iblContribution(n, V, vec3(f0b), rough) * (0.12 + 0.14 * ao) * skyIbl;
     vec3 col = alb * (1.0 - fAvg) * (sunCol() * ndl * sh + amb + bounce + ibl) +
                spec * sunCol() * ndl * sh +
                spec * alb * 0.30 * sunCol() * sh;

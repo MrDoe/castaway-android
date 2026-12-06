@@ -137,9 +137,10 @@ void App::applyUiSettingsFromManifest(bool heavy)
             m = RenderMode::Svo;
         else if (u.backend == "dgs")
             m = RenderMode::Dgs;
+        else if (u.backend == "hybrid")
+            m = RenderMode::Hybrid;
         if (m != m_renderMode) {
-            m_renderMode = m;
-            m_taaFirstFrame = true;
+            setRenderMode(m);
             ++applied;
         }
     }
@@ -167,6 +168,7 @@ void App::applyUiSettingsFromManifest(bool heavy)
         const int v = std::clamp(toInt(u.tonemapLook), 0, 2);
         if (v != m_tonemapLook) { m_tonemapLook = v; ++applied; }
     }
+    num(u.skyHdrGain, m_skyHdrGain, 0.0f, 8.0f);
     num(u.ssaoStrength, m_ssaoStrength, 0.0f, 1.0f);
     num(u.ssaoRadius, m_ssaoRadius, 0.1f, 4.0f);
     boolean(u.ssaoBlur, m_ssaoBlur);

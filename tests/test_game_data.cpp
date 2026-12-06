@@ -320,3 +320,42 @@ TEST_CASE("game data: broken audio references are refused by name")
                                 err),
                   err);
 }
+
+TEST_CASE("game data: chop and fire need real blocks, an axe item and a flame region")
+{
+    GameData d;
+    std::string err;
+    const char* base = R"({ "spawn": { "pos": [0,0,0] },
+      "props": [ { "id": "p", "file": "micro/a.vxw" } ],
+      "items": [ { "id": "axe", "prop": "p", "grants": ["chop"] } ],
+      "regions": [ { "id": "fl", "min": [0,0,0], "max": [1,1,1], "lit": 10, "unlit": 18 } ],)";
+    CHECK(vf::game::parseGameData(std::string(base) +
+        R"("chop": { "blocks": [ { "pos": [0,0,0] } ] }, "fire": { "pos": [1,0,0], "region": "fl" } })",
+        d, err));
+    CHECK_FALSE(vf::game::parseGameData(std::string(base) + R"("chop": { "blocks": [] } })", d, err));
+    CHECK_FALSE(vf::game::parseGameData(std::string(base) +
+        R"("fire": { "pos": [1,0,0], "region": "nope" } })", d, err));
+    CHECK(err.find("nope") != std::string::npos);
+    CHECK_FALSE(vf::game::parseGameData(std::string(base) +
+        R"("fire": { "pos": [1,0,0], "region": "fl", "needs": ["item:ghost"] } })", d, err));
+    CHECK_FALSE(vf::game::parseGameData(
+        R"({ "spawn": { "pos": [0,0,0] }, "chop": { "blocks": [ { "pos": [0,0,0] } ] } })", d, err));
+    CHECK(err.find("chop") != std::string::npos); // nothing grants the ability
+}
+
+TEST_CASE("game data: a tool must be an ability its own item grants")
+{
+    GameData d;
+    std::string err;
+    const char* base = R"({ "spawn": { "pos": [0,0,0] }, "props": [ { "id": "p", "file": "micro/a.vxw" } ],)";
+    CHECK(vf::game::parseGameData(std::string(base) +
+        R"("items": [ { "id": "axe", "prop": "p", "grants": ["chop"], "tool": "chop",
+                        "toolName": "Axe", "held": "micro/held.vxw" } ] })", d, err));
+    CHECK(d.item("axe")->toolName == "Axe");
+    CHECK_FALSE(vf::game::parseGameData(std::string(base) +
+        R"("items": [ { "id": "axe", "prop": "p", "tool": "chop" } ] })", d, err));
+    CHECK(err.find("axe") != std::string::npos);
+    CHECK_FALSE(vf::game::parseGameData(std::string(base) +
+        R"("items": [ { "id": "axe", "prop": "p", "grants": ["chop"], "tool": "chop",
+                        "held": "../outside.vxw" } ] })", d, err));
+}

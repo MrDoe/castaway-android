@@ -43,6 +43,8 @@
 #include "render/motion_blur_pass.hpp"
 #include "render/post_pass.hpp"
 #include "render/splat_pass.hpp"
+#include "render/relight_pass.hpp"
+#include "voxel/sun_sweep.hpp"
 #include "render/set_ring.hpp"
 #include "render/ssr_pass.hpp"
 #include "render/ssao_pass.hpp"
@@ -61,6 +63,7 @@
 #include "voxel/mesh_import.hpp"
 #include "voxel/mesh_voxel.hpp"
 #include "voxel/micro_behaviour.hpp"
+#include "voxel/micro_mesh.hpp"
 #include "voxel/picking.hpp"
 #include "voxel/scenery.hpp"
 #include "voxel/surfelize.hpp"
@@ -94,7 +97,6 @@ static_assert(kMaxFramesInFlight <= vf::SetRing::kSize);
 
 struct FrameSync {
     VkSemaphore imageAvailable = VK_NULL_HANDLE;
-    VkSemaphore renderDone = VK_NULL_HANDLE;
     VkFence inFlight = VK_NULL_HANDLE;
     VkCommandBuffer cmd = VK_NULL_HANDLE;
 };
@@ -194,6 +196,16 @@ private:
     // because A/D/S mean different things in the two states.
     void drawHotkeyBar();
     bool runSelftest();
+    // F12 (frame/screenshot.cpp): copy the composed frame, then write it.
+    void recordScreenshotCopy(VkCommandBuffer cmd, VkImage image);
+    void saveScreenshot();
+    bool m_screenshotPending = false;
+    bool m_screenshotKey = false; // F12 held last turn
+    Buffer m_screenshotBuf {};
+    // --selftest, frame 30 on: the still picture, then a turn whose very first
+    // frame must already hold what the settled view holds (kFrameDone = go on).
+    int selftestStep();
+    std::vector<uint8_t> m_selftestTurn; // that first frame, rgba8
     void syncWorldLayerList();
     bool uploadTerrainTexture();
     bool uploadObjVolTexture();
@@ -231,6 +243,8 @@ private:
     // Rebuild + upload the raster ground-foliage cards from the atlas's
     // material bindings. Called after every atlas load/world reload.
     bool rebuildGrassCards();
+    void loadTreeCards();
+    std::vector<vf::voxel::GrassCard> m_treeCards;
     // Incremental variant: regenerate ONLY the cards rooted inside the given
     // world-xz rectangle, merge them into the cached set and re-upload. Used
     // at paint-stroke end so editing does not pay the ~0.8 s full rebuild.
@@ -275,6 +289,8 @@ private:
     // Load "role":"micro" manifest layers into SEPARATE micro SVO worlds and
     // hand them to the GPU overlay pass. They never enter the world record set,
     // the VoxelField, the ChunkStore or the live-edit overlay.
+    // a door mesh gets its sun from the world, per vertex (micro_objects.cpp)
+    void bakeMeshSun(std::vector<glm::vec4>& verts) const;
     void loadMicroObjects();
     // Pick a MICRO object under a ray. The micro objects are separate SVO
     // worlds, so the world's store march cannot see them; without this a
@@ -332,6 +348,10 @@ private:
     // micro pass. Called once per frame. A walker is GROUND-CLAMPED to the
     // terrain and refuses a step into an object; see world/collision.cpp.
     void updateMicroBehaviours(float dt);
+    // The hinged door the ray meets first, or -1; and open/close it together
+    // with the other leaves of its group.
+    int aimedDoor(glm::vec3 ro, glm::vec3 rd, float reach);
+    void toggleDoor(int door);
     // Tell a micro object what to do: "run", "walk", "graze", "stop",
     // "auto". `file` is a manifest file ("micro/alpaca.vxw") or a layer
     // NAME ("alpaca"). This is how the AI drives an animal ("let the alpaca
@@ -365,6 +385,13 @@ private:
     // object - a trace only, the verdict is identical without it.
     bool microFootprintBlocked(int microIndex, glm::vec3 offset,
                                int* why = nullptr);
+    // The nearest horizontal offset to `from` whose walker footprint is FREE,
+    // using the same probe. A walker whose own pose is blocked cannot turn out
+    // of it (every candidate step is inside the same shape), so the response
+    // walks it to this pose instead of grazing forever. `from` itself is tried
+    // first. Returns false when every spot within `maxRadius` is blocked.
+    bool microNearestFreeOffset(int microIndex, glm::vec3 from, glm::vec3& out,
+                                float maxRadius = 3.0f);
     // A conservative world AABB for ONE micro object at the transform
     // microFieldSolidAt applies to it (behaviour offset + rotation about the
     // pivot; a staged Move/Rotate preview is NOT included - the footprint
@@ -379,6 +406,8 @@ private:
     // shadow. Filled by loadMicroObjects and consumed by rebuildSurfels, which
     // is why a world reload loads the micro objects FIRST.
     std::vector<vf::voxel::MicroOccluder> m_microOccluders;
+    // objects marked "baked indoors": they stop lamp light (lampBlocker)
+    std::vector<size_t> m_microFurniture;
     // The fields the occluders point at; owning storage for the pointers.
     std::vector<vf::voxel::MicroField> m_microFields;
     // MESH-AS-GROUND-TRUTH: when a micro layer has a meshSource, the field is
@@ -648,10 +677,11 @@ private:
     void setupCameraAndShots();
     // The one-shot env overrides (render flags, photorealism, SSAO, TAA).
     void applyStartupEnvOverrides(FrameInputs& fx);
-    // VF_TEST_COLLISION=1: drive the SHIPPING camera sweep and the walker
-    // response headlessly and log what they did (PASS/FAIL), so a script can
-    // assert that the camera stops and no walker sinks or overlaps. See
-    // frame/run_startup.cpp.
+    // VF_TEST_COLLISION=1: drive the collision oracle (a direct sphere sweep)
+    // and the SHIPPING walker response headlessly and log what they did
+    // (PASS/FAIL), so a script can assert that the sweep stops and no walker
+    // sinks or overlaps. It does not depend on the editor camera's collision
+    // setting (off by default). See frame/run_startup.cpp.
     void runCollisionSelfCheck();
     // ImGui context, theme, backends, fonts, and the HUD's linear sampler.
     void initImGui();
@@ -706,7 +736,7 @@ private:
             return;
         }
         const auto& field = m_layers.field();
-        if (ejectEmbedded && m_collisionEnabled &&
+        if (ejectEmbedded && m_cameraCollision &&
             std::getenv("VF_NO_CAMERA_EJECT") == nullptr) {
             const int n = field.latN();
             const auto& tops = field.colTops();
@@ -817,6 +847,14 @@ private:
     // is off and record() is a single branch.
     vf::FurPass m_furPass;
     vf::SplatPass m_splatPass;
+    // game mode: the baked sun shadows follow the clock (frame/relight.cpp)
+    vf::RelightPass m_relightPass;
+    vf::voxel::SunSweep m_sunSweep, m_meshSweep; // surfels, mesh corners
+    uint64_t m_relightGeneration = 0, m_relightMeshGeneration = 0;
+    bool m_relightTried = false;
+    bool m_relightOccludersStale = true;
+    bool sunShadowsMove() const;
+    void relightShadows(VkCommandBuffer cmd, const vf::RaymarchPush& push);
     vf::TaaPass m_taaPass;
     vf::PostPass m_postPass;
     // photorealism passes
@@ -833,8 +871,24 @@ private:
     std::string m_manifestPath; // world.json path (for atlas reloads)
     // primary visibility renderer; SVO kept as the pixel reference;
     // Dgs = opt-in 3DGS-style weighted-blended OIT transmittance composite.
-    enum class RenderMode { Splats, Svo, Dgs };
+    //   Hybrid = as Dgs, with one-voxel sticks baked as solid voxel faces.
+    enum class RenderMode { Splats, Svo, Dgs, Hybrid };
     RenderMode m_renderMode = RenderMode::Splats;
+    // the modes that fade lone disks out (3DGS and hybrid)
+    static bool softRimMode(RenderMode m)
+    {
+        return m == RenderMode::Dgs || m == RenderMode::Hybrid;
+    }
+    // How one-voxel sticks are baked: voxel-face squares (surfels, hybrid),
+    // long splats along the stick (3DGS), or the old disks (VF_THIN_FACES=0;
+    // =1 forces the squares).
+    enum class StickStyle { Disks, Faces, Splats };
+    StickStyle stickStyleWanted() const;
+    // Switch the backend; the surfels are re-baked when the new one needs the
+    // other kind (a world reload, which keeps live edits).
+    void setRenderMode(RenderMode m);
+    StickStyle m_bakedStickStyle = StickStyle::Faces; // of the current surfel set
+    size_t m_exactFaceSurfels = 0; // voxel-face squares in the full bake
     vf::Image3D m_taaHistory[2];
     vf::Image3D m_taaResolved;
     // TAA is OFF by default (N re-enables it and forces a clean first frame).
@@ -975,14 +1029,20 @@ private:
 
     VkCommandPool m_framePool = VK_NULL_HANDLE;
     std::vector<FrameSync> m_frames;
-    std::vector<VkSemaphore> m_acquireSems; // one per swapchain image
+    std::vector<VkSemaphore> m_acquireSems; // walked in order, see ensureAcquireSemaphores
+    // "rendering finished", one per swapchain image: the display may hold it
+    // until that image is handed out again
+    std::vector<VkSemaphore> m_presentSems;
 
     vf::Camera m_camera;
-    // The camera is a collision sphere in interactive flight (VF_NO_COLLIDE=1
-    // disables it, e.g. to inspect a sealed interior). Camera placement from
-    // --cam/--shot is never collided: a test that pins a camera inside a wall
-    // must still be able to render it.
-    bool m_collisionEnabled = true;
+    // The WORLD EDITOR's fly camera is FREE by default: a world editor has to
+    // reach sealed interiors (a closed door must not lock the user out), so
+    // interactive flight is not collided and is not lifted out of terrain.
+    // `VF_NO_COLLIDE=0` opts into the 0.25 m sphere sweep for an inspection
+    // A/B. Game mode is unaffected: the player body always collides through
+    // gameSolid()/Player::step(). Camera placement from --cam/--shot is never
+    // collided either way, so a test can pin a camera inside a wall.
+    bool m_cameraCollision = false;
     float m_lastFrameMs = 16.7f;
     double m_avgMs = 16.7f;
     float m_minMs = 1e9f, m_maxMs = 0.0f;
@@ -997,6 +1057,7 @@ private:
     bool m_scenePreview = false;
     float m_animTime = 0.0f;
     int m_tonemapLook = 2;
+    float m_skyHdrGain = 1.0f; // ui "skyHdrGain": background-hit HDR (post pass)
     // bit0 AO,bit1 shadows,bit2 flora,bit3 water,bit4 outline,bit5 SSR,bit6 SSAO
     // SSR+SSAO on by default (measured: +0.65 ms @720p / +1.34 ms @1080p hero;
     // visual_check black-in-silhouette 0.15-0.32 % vs the 5 % gate). Bit 7 =
@@ -1386,6 +1447,10 @@ private:
     // re-upload that sub-rect (see the definition).
     void patchHeightTexture(int x0, int z0, int x1, int z1, int riseCells);
     void loadStoreOverlay();
+    // A game save's stored blocks belong to the island they were dug in
+    // (store_overlay.cpp).
+    uint64_t worldFingerprint() const;
+    void gameCheckSavedBlocks(const std::string& path);
     // The ONE way to persist the live-edit store: honours the VF_NO_OVERLAY
     // save block and backs the file up before a save that would shrink it.
     void queueOverlaySave();
@@ -1415,6 +1480,8 @@ public:
     // The light set the world derived last; game mode puts the torch over it.
     vf::voxel::LightUBO m_baseLights {};
     uint64_t m_baseLightsSerial = 0;
+    // the light list (m_baseLightsSerial) the indirect volume was derived from
+    uint64_t m_bounceSerial = 0;
     // Before the world loads: read game.json and the save slot. False = abort.
     bool initGame();
     // The frame slice that replaces camera, editor input and hotkeys.
@@ -1457,6 +1524,22 @@ public:
     void gameDig();
     void gameReturnToStart();
     void gameNewGame();
+    void gameAdvanceNeeds(float dt);
+    void gameFindWell(glm::vec3 ro, glm::vec3 rd);
+    void gameFindSpot(glm::vec3 ro, glm::vec3 rd);
+    void gameUseSpot();
+    void gameSetFire(bool lit); // the flames of the fire pit, lit or out
+    bool gameChop(glm::vec3 ro, glm::vec3 rd); // a blow at a chopping block in view
+    void gameDrink();
+    void gameEat();                // F: a coconut, or a cob at the fire
+    void gameToggleTorch();
+    bool gameEquip(const std::string& itemId);
+    void gameUpdateHeld(float dt); // pose the tools in the player's hands
+    void drawGameInventory();
+    // an animal (a walking or flying micro object) on the view ray within maxDist
+    bool animalOnRay(glm::vec3 ro, glm::vec3 rd, float maxDist) const;
+    void gameBuildWell();
+    void gameCheckWell(glm::ivec3 dug, const std::map<int, int>& removed);
     GameKeys gamePollKeys();
     void gameFootsteps(bool moving, bool run, float walkedBefore, float dt);
     bool gameLoadAudio();                      // game/game_audio.cpp
