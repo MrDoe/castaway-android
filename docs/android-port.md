@@ -64,8 +64,8 @@ Tests: `tests/test_android_*.cpp` (in `vf_tests`) and
   app storage using `files.txt`; redone when the content hash in `version.txt`
   changes. Saves are never listed, so updates keep them.
 - `src/platform/window_android.*`: NativeActivity events, surface lifecycle and
-  touch (`touch_zones.hpp`: left stick, right look, five buttons bottom right,
-  Back = pause).
+  touch (`touch_zones.hpp`: left stick, right look, seven buttons bottom right:
+  Use, Jump, the tool in the hand, Swap, Bag, Torch, Menu; Back = pause).
 - Startup shows a loading screen (`app/frame/loading.cpp`); the two long CPU
   steps run on a worker thread so it keeps moving. On the Adreno 810 phone it
   takes about 40 s: world 16 s, graphics 6 s, surfaces 14 s.
@@ -101,7 +101,7 @@ adding a pass:
    world, on desktop too. Suspected cause: `splat_pass.cpp` updates the Hi-Z
    descriptor set while recording and never moves the write target past mip 0.
 4. **Distant surfaces are darker on AMD** than on NVIDIA; cause not found.
-5. Touch controls are drawn during gameplay from `touch_zones.hpp`: Use/E is shown only when something can be activated/grabbed, Jump/Torch/Menu are contextual, and Dig has no button (tap center of screen is intended). Keyboard-key HUD hints are still shown on desktop; mobile uses on-screen controls.
+5. Touch controls are drawn during gameplay from `touch_zones.hpp`: Use/E is shown only when something can be activated/grabbed; the third button is the tool in the hand, named after it (hold to dig, break rock or chop), and shown once a tool is carried; Swap (the next tool) needs two tools; **Bag** opens the bag screen, an ordinary menu, where tools are tapped to take them in hand and Drink, Eat and the torch are buttons (the phone has no keys for them). The tool bar sits over the stick. Not yet tried on the device (build `castaway-arm64-v8a-camp.apk`). Keyboard-key HUD hints are still shown on desktop; mobile uses on-screen controls.
 6. Menu text is small on a phone screen (build the ImGui atlas at 2×).
 7. Not immersive: the camera cutout and the gesture bar stay.
 8. Frames follow the display (FIFO), with no 30 fps cap for heat; the
