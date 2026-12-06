@@ -465,7 +465,7 @@ add_executable(vf_tests tests/main.cpp
                         tests/test_game_state.cpp tests/test_game_dig.cpp
                         tests/test_game_audio.cpp tests/test_game_settings.cpp
                         tests/test_game_mixer.cpp
-                        tests/test_shader_rules.cpp tests/test_sun_sweep.cpp
+                        tests/test_shader_rules.cpp tests/test_sun_sweep.cpp tests/test_grass_cards.cpp
                         tests/test_occluder_bits.cpp tests/test_game_well.cpp
                         # The Android port's pure logic, testable on the desktop.
                         tests/test_android_pack.cpp tests/test_android_touch.cpp

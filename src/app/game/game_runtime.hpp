@@ -21,7 +21,7 @@
 namespace vf {
 namespace app {
 
-enum class GameScreen { Title, Intro, Playing, Paused, ConfirmNew, Options, Win, Note, GameOver, Rest, Inventory };
+enum class GameScreen { Title, Intro, Playing, Paused, ConfirmNew, Options, Win, Note, GameOver, Rest, Inventory, Missions };
 
 // What the player is asking for this frame. Movement is held state; the
 // actions are edges the update consumes once.
@@ -30,6 +30,7 @@ struct GameKeys {
     bool run = false, jump = false;
     bool use = false, dig = false, torch = false, pause = false, drink = false, meal = false;
     bool fullscreen = false;
+    bool book = false;  // the mission book opens or closes
     bool bag = false;   // the bag (inventory) opens or closes
     int slot = 0;       // a tool slot asked for, 1 = the first tool; 0 = none
     int wheel = 0;      // +1 / -1: the next or previous tool
@@ -102,12 +103,13 @@ struct GameRuntime {
 
     // input edges
     bool prevUse = false, prevDig = false, prevTorch = false, prevPause = false;
-    bool prevDrink = false, prevMeal = false, prevBag = false;
+    bool prevDrink = false, prevMeal = false, prevBag = false, prevBook = false;
     int prevSlot = 0;
     // the tool in the hand: seconds since the last blow, and the held models
     // (micro worlds of the items' `held` files, parked until they are shown)
     float swing = 9.f;
     std::map<std::string, size_t> heldWorld; // item id -> micro world index
+    std::map<std::string, size_t> propWorld; // prop id -> micro world index
     std::vector<char> microIsHeld;           // per micro world
     float digCooldown = 0.f;
     float stepAccum = 0.f;    // metres walked since the last footstep

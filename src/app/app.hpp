@@ -1499,6 +1499,11 @@ public:
     void drawGameHud(); // game/game_hud.cpp
     bool gameRefreshProps();
     void gameReloadMicro();
+    // Show the props that lie about and hide the ones taken (or still growing),
+    // without rebuilding any micro object: a taken prop is moved far below the
+    // world by its animation transform and no longer solid.
+    void gameSyncProps();
+    std::vector<char> m_microHidden; // per micro world: moved away by gameSyncProps
     void gameApplyClock();
     // Read the saved display settings over the engine's own values and apply
     // them; every change is applied and saved at once.
@@ -1534,9 +1539,12 @@ public:
     void gameDrink();
     void gameEat();                // F: a coconut, or a cob at the fire
     void gameToggleTorch();
-    bool gameEquip(const std::string& itemId);
+    // Take a tool in hand; with `toggle` the tool already in the hand is put away.
+    bool gameEquip(const std::string& itemId, bool toggle = false);
     void gameUpdateHeld(float dt); // pose the tools in the player's hands
     void drawGameInventory();
+    void drawGameMissions();   // the mission book
+    void gameCheckMissions();  // "new mission" and "mission complete" messages
     // an animal (a walking or flying micro object) on the view ray within maxDist
     bool animalOnRay(glm::vec3 ro, glm::vec3 rd, float maxDist) const;
     void gameBuildWell();

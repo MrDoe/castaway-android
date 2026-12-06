@@ -179,9 +179,7 @@ bool App::gameRefreshProps()
     GameRuntime& g = m_game;
     std::vector<vf::voxel::worldfile::WorldLayer> layers;
     for (const vf::game::PropDef& p : g.data.props) {
-        const vf::game::ItemDef* item = g.data.itemForProp(p.id);
-        if (item && g.state.taken(*item))
-            continue;
+        // every prop is loaded, taken or not: gameSyncProps hides the taken ones
         vf::voxel::WorldFileData file;
         vf::voxel::MicroField field;
         std::string err;
@@ -215,6 +213,7 @@ bool App::gameRefreshProps()
         layers.push_back(std::move(l));
     }
     g.heldWorld.clear(); // the worlds are renumbered by the reload
+    g.propWorld.clear();
     m_extraMicroLayers = std::move(layers);
     m_microOverrides.clear();
     for (const vf::game::MachineDef& m : g.data.machines)
@@ -591,7 +590,10 @@ void App::gameFindSpot(glm::vec3 ro, glm::vec3 rd)
     } else if (const vf::game::FireDef& fire = g.data.fire;
                fire.enabled && spotInView(fire.pos, fire.radius, ro, rd, g.data.reach + 0.8f)) {
         const std::string logs = std::to_string(fire.logs);
-        if (g.state.wood >= fire.logs) {
+        if (g.state.canCook(g.data)) {
+            g.prompt = "Cook " + g.data.recipe.name;
+            g.targetSpot = 4;
+        } else if (g.state.wood >= fire.logs) {
             g.prompt = g.state.fireBurns() ? "Put logs on the fire" : "Light the fire";
             g.targetSpot = 3;
         } else if (g.state.fireBurns()) {
@@ -659,7 +661,15 @@ bool App::gameChop(glm::vec3 ro, glm::vec3 rd)
 void App::gameUseSpot()
 {
     GameRuntime& g = m_game;
-    if (g.targetSpot == 3) {
+    if (g.targetSpot == 4) {
+        if (!g.state.cook(g.data))
+            return;
+        g.audio.play("pickup");
+        gameMessage(g.data.recipe.message.empty() ? "You cook " + g.data.recipe.name + " and eat it."
+                                                  : g.data.recipe.message);
+        if (!g.data.recipe.voice.empty())
+            gameSpeak(g.data.recipe.voice);
+    } else if (g.targetSpot == 3) {
         const vf::game::FireDef& fire = g.data.fire;
         const bool burning = g.state.fireBurns();
         switch (g.state.layFire(fire)) {
@@ -882,7 +892,7 @@ void App::gameUse()
         g.targetItem.clear();
         g.prompt.clear();
         g.hint.clear();
-        gameReloadMicro(); // without the prop
+        gameSyncProps(); // without the prop
         g.audio.mixer()->hush(); // a new remark replaces the old
         if (const vf::game::ItemDef* item = g.data.item(id); item && !item->note.empty()) {
             g.noteTitle = item->name;
@@ -1049,6 +1059,42 @@ void App::gameEat()
     }
 }
 
+void App::gameSyncProps()
+{
+    GameRuntime& g = m_game;
+    if (g.propWorld.empty()) {
+        for (const vf::game::PropDef& p : g.data.props) {
+            if (!g.data.itemForProp(p.id))
+                continue;
+            for (size_t i = 0; i < m_microOccluders.size(); ++i) {
+                const vf::voxel::MicroOccluder& o = m_microOccluders[i];
+                const glm::vec3 base(0.5f * (o.aabbMin.x + o.aabbMax.x), o.aabbMin.y,
+                                     0.5f * (o.aabbMin.z + o.aabbMax.z));
+                if (o.layerFile == p.file && glm::distance(base, p.pos) <= 0.5f)
+                    g.propWorld[p.id] = i;
+            }
+        }
+        if (g.propWorld.empty())
+            return;
+    }
+    for (const auto& [id, index] : g.propWorld) {
+        const vf::game::ItemDef* item = g.data.itemForProp(id);
+        if (!item || index >= m_microOccluders.size())
+            continue;
+        if (m_microHidden.size() <= index)
+            m_microHidden.resize(m_microOccluders.size(), 0);
+        const bool hide = g.state.taken(*item);
+        if (bool(m_microHidden[index]) == hide)
+            continue;
+        m_microHidden[index] = hide;
+        const vf::voxel::MicroOccluder& o = m_microOccluders[index];
+        const glm::vec3 base(0.5f * (o.aabbMin.x + o.aabbMax.x), o.aabbMin.y,
+                             0.5f * (o.aabbMin.z + o.aabbMax.z));
+        m_microSvoPass.setWorldAnimation(index, hide ? glm::vec3(0.f, -400.f, 0.f) : glm::vec3(0.f),
+                                         glm::mat3(1.f), base, hide);
+    }
+}
+
 // The tool in the right hand and the torch in the left: each a micro object
 // parked high over the sea and moved in front of the camera by its animation
 // transform (the same one that walks the animals). A blow swings it.
@@ -1119,9 +1165,37 @@ void App::gameToggleTorch()
     spdlog::info("game: torch {}", g.state.torchOn ? "on" : "off");
 }
 
-bool App::gameEquip(const std::string& itemId)
+// A mission that has just opened or been finished says so, once (the flags
+// keep it in the save).
+void App::gameCheckMissions()
 {
     GameRuntime& g = m_game;
+    for (const vf::game::MissionDef& m : g.data.missions) {
+        const std::string seen = "mission:" + m.id + ":open", done = "mission:" + m.id + ":done";
+        if (g.state.missionOpen(g.data, m) && !g.state.has(seen)) {
+            g.state.flags.insert(seen);
+            if (m.id != "main") {
+                gameMessage("New mission: " + m.title + "  (J)");
+                g.audio.play("pickup");
+            }
+        }
+        if (g.state.has(seen) && g.state.missionDone(g.data, m) && !g.state.has(done)) {
+            g.state.flags.insert(done);
+            gameMessage("Mission complete: " + m.title);
+        }
+    }
+}
+
+bool App::gameEquip(const std::string& itemId, bool toggle)
+{
+    GameRuntime& g = m_game;
+    if (toggle && g.state.equipped == itemId && g.state.heldTool(g.data) != "") {
+        g.state.unequip();
+        g.audio.play("click");
+        gameMessage("Your hands are free.");
+        gameSave();
+        return true;
+    }
     if (!g.state.equip(g.data, itemId))
         return false;
     g.audio.play("click");
@@ -1201,6 +1275,7 @@ GameKeys App::gamePollKeys()
     k.pause = down(GLFW_KEY_ESCAPE);
     k.fullscreen = down(GLFW_KEY_F11);
     k.bag = down(GLFW_KEY_I) || down(GLFW_KEY_TAB);
+    k.book = down(GLFW_KEY_J);
     for (int n = 0; n < 9; ++n)
         if (down(GLFW_KEY_1 + n))
             k.slot = n + 1;
@@ -1409,10 +1484,8 @@ void App::gameAdvanceNeeds(float dt)
     std::vector<vf::game::Effect> warnings;
     const size_t growing = g.state.regrow.size();
     g.state.advanceNeeds(g.data.needs, dt, warnings);
-    if (g.state.regrow.size() < growing) { // something hangs in its place again
-        gameRefreshProps();
-        gameReloadMicro();
-    }
+    if (g.state.regrow.size() < growing) // something hangs in its place again
+        gameSyncProps();
     for (const vf::game::Effect& e : warnings)
         if (e.kind == vf::game::Effect::Kind::Voice)
             gameSpeak(e.arg);
@@ -1448,13 +1521,23 @@ bool App::gameMenu(const std::string& action)
         g.screen = GameScreen::Playing;
         gameMessage("You rest until the sun is low.");
         gameSave();
-    } else if (action == "close" && (at == GameScreen::Rest || at == GameScreen::Inventory)) {
+    } else if (action == "close" && (at == GameScreen::Rest || at == GameScreen::Inventory ||
+                                     at == GameScreen::Missions)) {
         g.screen = GameScreen::Playing;
+    } else if (action == "missions" &&
+               (at == GameScreen::Playing || at == GameScreen::Inventory)) {
+        g.screen = GameScreen::Missions;
+    } else if (action.rfind("track ", 0) == 0 && at == GameScreen::Missions) {
+        const vf::game::MissionDef* m = g.data.mission(action.substr(6));
+        if (!m || !g.state.missionOpen(g.data, *m))
+            return false;
+        g.state.tracked = m->id;
+        gameSave();
     } else if (action == "inventory" && at == GameScreen::Playing) {
         g.screen = GameScreen::Inventory;
     } else if (action.rfind("equip ", 0) == 0 &&
                (at == GameScreen::Inventory || at == GameScreen::Playing)) {
-        if (!gameEquip(action.substr(6)))
+        if (!gameEquip(action.substr(6), true))
             return false;
     } else if (action == "drink" && at == GameScreen::Inventory) {
         gameDrink();
@@ -1617,6 +1700,8 @@ void App::updateGame(float dt)
     g.prevMeal = keys.meal;
     const bool bagEdge = keys.bag && !g.prevBag;
     g.prevBag = keys.bag;
+    const bool bookEdge = keys.book && !g.prevBook;
+    g.prevBook = keys.book;
     const int slotEdge = keys.slot != g.prevSlot ? keys.slot : 0;
     g.prevSlot = keys.slot;
     const bool pauseEdge = keys.pause && !g.prevPause;
@@ -1641,6 +1726,8 @@ void App::updateGame(float dt)
             g.screen = GameScreen::Playing;
         }
     } else if (g.screen == GameScreen::Inventory && bagEdge) {
+        g.screen = GameScreen::Playing;
+    } else if (g.screen == GameScreen::Missions && bookEdge) {
         g.screen = GameScreen::Playing;
     } else if (g.screen == GameScreen::Intro && (useEdge || jumpEdge)) {
         gameMenu("begin");
@@ -1709,13 +1796,16 @@ void App::updateGame(float dt)
         if (slotEdge > 0) {
             const std::vector<std::string> carried = g.state.tools(g.data);
             if (size_t(slotEdge) <= carried.size())
-                gameEquip(carried[size_t(slotEdge) - 1]);
+                gameEquip(carried[size_t(slotEdge) - 1], true);
         } else if (keys.wheel != 0 && g.state.tools(g.data).size() > 1) {
             g.state.cycleTool(g.data, keys.wheel);
             gameEquip(g.state.equipped);
         }
         if (bagEdge)
             g.screen = GameScreen::Inventory;
+        else if (bookEdge)
+            g.screen = GameScreen::Missions;
+        gameCheckMissions();
         g.digCooldown -= dt;
         if (keys.dig && g.digCooldown <= 0.0f && !g.reloadPending) {
             gameDig();
@@ -1735,6 +1825,7 @@ void App::updateGame(float dt)
         }
     }
     g.prevDig = keys.dig;
+    gameSyncProps();
     gameUpdateHeld(dt);
     gameUpdateAudio(dt);
     gameUpdateTorch();

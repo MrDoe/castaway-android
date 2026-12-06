@@ -59,6 +59,7 @@ const char* screenName(GameScreen s)
     case GameScreen::GameOver: return "gameover";
     case GameScreen::Rest: return "rest";
     case GameScreen::Inventory: return "bag";
+    case GameScreen::Missions: return "book";
     }
     return "?";
 }
@@ -222,6 +223,9 @@ GameKeys App::gameScriptKeys(float dt)
             g.state.collect(g.data, id, ignored);
         else
             failure = "carry needs an item of the game";
+    } else if (cmd == "fill") {
+        g.state.bottleFull = g.state.has("item:bottle");
+        done = true;
     } else if (cmd == "equip") {
         std::string id;
         is >> id;
@@ -362,6 +366,8 @@ GameKeys App::gameScriptKeys(float dt)
             ok = g.state.equipped == arg;
             if (!ok)
                 spdlog::info("game script: '{}' in hand", g.state.equipped);
+        } else if (what == "hands") { // "expect hands free"
+            ok = g.state.heldTool(g.data).empty();
         } else if (what == "tool") {
             is >> arg;
             ok = g.state.heldTool(g.data) == arg;
