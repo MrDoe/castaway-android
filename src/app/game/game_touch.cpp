@@ -24,6 +24,11 @@ GameKeys App::gameTouchKeys()
     k.dig = down(TouchButton::Dig);
     k.torch = down(TouchButton::Torch);
     k.pause = down(TouchButton::Pause);
+    k.bag = down(TouchButton::Bag); // the update takes the edge
+    // the next tool: once per press
+    const bool swap = down(TouchButton::Swap);
+    k.wheel = swap && !m_touchSwapHeld ? 1 : 0;
+    m_touchSwapHeld = swap;
     // The phone is always fullscreen; there is no F11 equivalent.
     return k;
 }

@@ -176,8 +176,14 @@ void App::drawGameHud()
             const std::vector<std::string> tools = g.state.tools(g.data);
             const float w = fs * 5.6f, h = fs * 2.0f, gap = fs * 0.35f;
             const float total = float(tools.size()) * (w + gap) - gap;
+#ifdef VF_MOBILE
+            // the button row owns the bottom right: the bar sits over the stick
+            float x = margin;
+            const float y = screen.y - margin - h - fs * 3.2f;
+#else
             float x = screen.x * 0.5f - total * 0.5f;
             const float y = screen.y - margin - h - fs * 0.2f;
+#endif
             for (size_t i = 0; i < tools.size(); ++i, x += w + gap) {
                 const bool held = tools[i] == g.state.equipped;
                 dl->AddRectFilled(ImVec2(x, y), ImVec2(x + w, y + h),

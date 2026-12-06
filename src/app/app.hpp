@@ -1489,6 +1489,7 @@ public:
 #ifdef VF_MOBILE
     // Android-only input adapters (game/game_touch.cpp, ui/touch_input.cpp).
     GameKeys gameTouchKeys();
+    bool m_touchSwapHeld = false; // the Swap button was down last frame
     void feedTouchToImGui();
     void drawTouchControls();
     // Going to the background: pause, save and go quiet; and back again.

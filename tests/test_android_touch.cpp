@@ -7,14 +7,15 @@ using vf::TouchButton;
 using vf::touch::hitTest;
 using vf::touch::Zone;
 
-TEST_CASE("android touch: the five buttons fill the bottom right of the real screen")
+TEST_CASE("android touch: the seven buttons fill the bottom right of the real screen")
 {
-    // 2400x1080: the button row starts at x = 1080 and y = 777.6, 264 px a slot
+    // 2400x1080: the button row starts at x = 1080 and y = 777.6, 188 px a slot
     const struct {
         float x;
         TouchButton button;
-    } slots[] = { { 1200.f, TouchButton::Use },  { 1470.f, TouchButton::Jump },
-                  { 1740.f, TouchButton::Dig },  { 2000.f, TouchButton::Torch },
+    } slots[] = { { 1150.f, TouchButton::Use },  { 1330.f, TouchButton::Jump },
+                  { 1520.f, TouchButton::Dig },  { 1710.f, TouchButton::Swap },
+                  { 1900.f, TouchButton::Bag },  { 2090.f, TouchButton::Torch },
                   { 2399.f, TouchButton::Pause } };
     for (const auto& s : slots) {
         CAPTURE(s.x);

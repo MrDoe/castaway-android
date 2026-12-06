@@ -42,17 +42,24 @@ void App::drawTouchControls()
     const float fs = std::min(ImGui::GetFontSize(), screen.y / 28.f);
     const float split = screen.x * vf::touch::kStickWidth;
     const float top = screen.y * vf::touch::kButtonTop;
-    const float slotW = (screen.x - split) / 5.f;
+    const float slotW = (screen.x - split) / float(vf::touch::kButtonCount);
     const float pad = fs * 0.22f;
     struct Btn {
         vf::TouchButton id;
-        const char* label;
+        std::string label;
         bool show;
     };
-    const Btn btns[] = {
+    // what the Dig button is called: the tool in the hand
+    std::string toolName = "Tool";
+    if (const vf::game::ItemDef* held = g.data.item(g.state.equipped))
+        toolName = held->toolName;
+    const bool haveTool = !g.state.heldTool(g.data).empty();
+    const Btn btns[vf::touch::kButtonCount] = {
         { vf::TouchButton::Use, "Use", !g.prompt.empty() },
         { vf::TouchButton::Jump, "Jump", true },
-        { vf::TouchButton::Dig, "Dig", false }, // tap center of screen
+        { vf::TouchButton::Dig, toolName, haveTool },
+        { vf::TouchButton::Swap, "Swap", g.state.tools(g.data).size() > 1 },
+        { vf::TouchButton::Bag, "Bag", true },
         { vf::TouchButton::Torch, "Torch", g.state.can("torch") },
         { vf::TouchButton::Pause, "Menu", true },
     };
@@ -88,6 +95,28 @@ void App::drawTouchControls()
                                   ImVec2(c.x + r * 0.16f, c.y - r * 0.08f),
                                   IM_COL32(255, 245, 200, (col >> 24)));
             break;
+        case vf::TouchButton::Dig: // a haft with a head across its top
+            dl->AddLine(ImVec2(c.x - r * 0.35f, c.y + r * 0.65f), ImVec2(c.x + r * 0.2f, c.y - r * 0.45f),
+                        col, t * 1.4f);
+            dl->AddLine(ImVec2(c.x - r * 0.15f, c.y - r * 0.65f), ImVec2(c.x + r * 0.65f, c.y - r * 0.25f),
+                        col, t * 1.8f);
+            break;
+        case vf::TouchButton::Swap: // two arrows chasing each other
+            dl->AddLine(ImVec2(c.x - r * 0.6f, c.y - r * 0.25f), ImVec2(c.x + r * 0.5f, c.y - r * 0.25f), col, t);
+            dl->AddTriangleFilled(ImVec2(c.x + r * 0.7f, c.y - r * 0.25f), ImVec2(c.x + r * 0.35f, c.y - r * 0.5f),
+                                  ImVec2(c.x + r * 0.35f, c.y), col);
+            dl->AddLine(ImVec2(c.x + r * 0.6f, c.y + r * 0.35f), ImVec2(c.x - r * 0.5f, c.y + r * 0.35f), col, t);
+            dl->AddTriangleFilled(ImVec2(c.x - r * 0.7f, c.y + r * 0.35f), ImVec2(c.x - r * 0.35f, c.y + r * 0.1f),
+                                  ImVec2(c.x - r * 0.35f, c.y + r * 0.6f), col);
+            break;
+        case vf::TouchButton::Bag: // a rucksack
+            dl->AddRectFilled(ImVec2(c.x - r * 0.5f, c.y - r * 0.4f), ImVec2(c.x + r * 0.5f, c.y + r * 0.7f), col,
+                              r * 0.2f);
+            dl->AddRect(ImVec2(c.x - r * 0.28f, c.y - r * 0.68f), ImVec2(c.x + r * 0.28f, c.y - r * 0.3f), col,
+                        r * 0.15f, 0, t);
+            dl->AddRectFilled(ImVec2(c.x - r * 0.3f, c.y + r * 0.12f), ImVec2(c.x + r * 0.3f, c.y + r * 0.34f),
+                              IM_COL32(20, 24, 30, 200), r * 0.08f);
+            break;
         case vf::TouchButton::Pause:
             for (int b = -1; b <= 1; ++b) {
                 const float y = c.y + b * r * 0.38f;
@@ -100,7 +129,7 @@ void App::drawTouchControls()
         }
     };
 
-    for (int i = 0; i < 5; ++i) {
+    for (int i = 0; i < vf::touch::kButtonCount; ++i) {
         if (!btns[i].show)
             continue;
         const ImVec2 bmin(split + i * slotW + pad, top + pad);
@@ -130,7 +159,7 @@ void App::drawTouchControls()
         const ImVec2 iconC(center.x, center.y - fs * 0.45f);
         icon(btns[i].id, iconC, iconR, fg);
 
-        const char* label = btns[i].label;
+        const char* label = btns[i].label.c_str();
         const float labelSz = fs * 0.62f;
         const ImVec2 ts = ImGui::GetFont()->CalcTextSizeA(labelSz, 1e9f, 0.f, label);
         dl->AddText(ImGui::GetFont(), labelSz,

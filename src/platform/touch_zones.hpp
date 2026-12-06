@@ -14,6 +14,8 @@ enum class TouchButton : int {
     Dig = 3,
     Torch = 4,
     Pause = 5,
+    Swap = 6, // the next tool in the hand
+    Bag = 7,  // the bag: tools, drink, eat
 };
 
 namespace touch {
@@ -26,9 +28,10 @@ struct Hit {
 };
 
 // Left of this fraction of the width is the stick; below that fraction of the
-// height, the rest of the width is the button row.
+// height, the rest of the width is the button row of kButtonCount buttons.
 inline constexpr float kStickWidth = 0.45f;
 inline constexpr float kButtonTop = 0.72f;
+inline constexpr int kButtonCount = 7;
 
 inline Hit hitTest(float x, float y, int width, int height)
 {
@@ -37,12 +40,13 @@ inline Hit hitTest(float x, float y, int width, int height)
         return { Zone::Stick };
     if (y < float(height) * kButtonTop)
         return { Zone::Look };
-    // five buttons, left to right
-    constexpr TouchButton order[] = { TouchButton::Use, TouchButton::Jump,
-                                      TouchButton::Dig, TouchButton::Torch,
-                                      TouchButton::Pause };
-    const float slot = (float(width) - split) / 5.f;
-    return { Zone::Button, order[std::clamp(int((x - split) / slot), 0, 4)] };
+    // the buttons, left to right
+    constexpr TouchButton order[kButtonCount] = {
+        TouchButton::Use,  TouchButton::Jump,  TouchButton::Dig, TouchButton::Swap,
+        TouchButton::Bag,  TouchButton::Torch, TouchButton::Pause };
+    const float slot = (float(width) - split) / float(kButtonCount);
+    return { Zone::Button,
+             order[std::clamp(int((x - split) / slot), 0, kButtonCount - 1)] };
 }
 
 } // namespace touch

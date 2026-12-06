@@ -392,8 +392,12 @@ int App::run(const Args& args)
 
         // F12 in game and editor alike. VF_TEST_SCREENSHOT=n takes one at
         // frame n of an automated run.
+#ifdef VF_MOBILE
+        const bool f12 = false; // no keyboard on the phone
+#else
         const bool f12 = !fx.headlessRun &&
                          glfwGetKey(m_window.handle(), GLFW_KEY_F12) == GLFW_PRESS;
+#endif
         if (f12 && !m_screenshotKey)
             m_screenshotPending = true;
         m_screenshotKey = f12;
