@@ -22,6 +22,7 @@ in fullscreen.
 | mouse | look |
 | `Shift` | run |
 | `Space` | jump; swim up in water; held in a deep pit, climb out |
+| `C` or `Ctrl` (held) | dive: in deep water the head goes under, and forward swims where you look (down to the sea bed, up to the surface); let go and you drift up. The breath lasts 45 s (the **Air** meter with its bubbles shows below the clock while it is not full); out of air he strikes for the surface, gasps, and is fine. Nothing drowns |
 | (steps and stairs) | climbed by walking; the view glides after the body instead of jumping a step at a time |
 | `E` or `Enter` | use: pick up, operate |
 | left mouse button (held) | use the tool in your hand: the spade digs soft ground, the pickaxe also digs into rock and breaks stones loose, the axe chops logs at a chopping block. The tool is seen in your hand and swings with each blow |
@@ -35,6 +36,22 @@ in fullscreen.
 | `Esc` | pause menu: resume, options, main menu, return to the start, new game, quit |
 | `F11` | fullscreen on or off |
 | `F12` | screenshot: a PNG in your pictures folder under `Voxelforge` (also works in the editor) |
+
+**Gamepad.** An Xbox-style pad works alongside keyboard and mouse: left stick walk
+(a little tilt is a slow walk), right stick look, `A` jump and swim up, `B` dive,
+`X` use, `Y` the bag, right trigger work the tool, left trigger or a click of the
+left stick run, the bumpers change tools, `Start` pause, `Back` the mission book,
+and the d-pad has the torch (up), a drink (down) and a meal (left). In the menus the
+d-pad or left stick move the highlight, `A` chooses and `B` goes back.
+
+**The interface** is drawn in a dark-wood and parchment style with gold trim and serif type
+(Noto Serif, `assets/fonts`, SIL Open Font License): a quest scroll top left that shows the
+step of the mission you follow, the hour and the two needs top right (the needs also show a
+mark when they run low, not only a colour), the compass, a tool bar with the pictures of the
+tools, the torch and the bottle, prompts with a key cap, and message banners. The bag, the
+mission book and the pause, options and win screens use the same plaques and slots. Every size
+follows the screen height (one unit is 1/1080 of it), so the interface grows and shrinks with
+the window. Items name their picture with `icon` in `game.json` (see below).
 
 **Options** has three pages. Changes apply at once and are remembered.
 
@@ -105,11 +122,16 @@ is lit; then night falls. If you reach the lamp early, you can rest until dusk.
 
 | What | Where |
 |---|---|
-| progress, inventory, position, time of day, logs and how long the fire burns | `scenery/<name>/saves/slot1/save.json` |
-| dug and painted voxels | `scenery/<name>/saves/slot1/edits.vxw` |
-| display settings | `scenery/<name>/saves/settings.json` |
+| progress, inventory, position, time of day, logs and how long the fire burns | `scenery/<name>/saves/slot<n>/save.json` |
+| dug and painted voxels | `scenery/<name>/saves/slot<n>/edits.vxw` |
+| display settings, and which slot is played | `scenery/<name>/saves/settings.json` |
 
-Set `VF_SAVE_DIR` to use another folder (settings then live in it too). The
+There are three saved games. **Saved games** on the main menu lists them (the day's
+time and how much you have found) and switches between them; an empty one starts a
+new game. `--new-game` and **New game** set aside only the slot being played.
+
+Set `VF_SAVE_DIR` to use another folder: slot 1 is that folder itself, slots 2 and 3
+and the settings live inside it. The
 game saves after every pickup, dig stroke and interaction, every few seconds,
 on pause and on quit. A new game, a save from an earlier version of the game
 and a save that cannot be read move the old files aside (`*.old-<time>`,
@@ -140,7 +162,7 @@ stops with a message naming the broken entry.
 | `surfaces[]` | per material id: `name` (counted when dug), `sound` (`sand`, `grass`, `wood`, `stone`), `diggable` (the spade takes it), `hard` (rock: only the pickaxe takes it) |
 | `props[]` | `id`, `file` (a micro `.vxw` in the scenery), `pos` (centre of the base), `yaw`, `tilt` (about X), `scale`. Props exist only in the game, not in `world.json` |
 | `machines[]` | `layer` (a micro layer of `world.json`), `runsWhen` (flag), `brokenFile`: until the flag holds, the broken file stands in its place, still |
-| `items[]` | `id`, `prop`, `name`, `prompt`, `message`, `voice`, `grants` (`dig`, `compass`, `torch`, `pick`), `buried` (can only be taken once it is dug out), `meal` (opened with the pickaxe and eaten; back after `refillMinutes`), `tool` (the ability it grants that makes it a tool: `dig`, `pick`, `chop`), `toolName` (what the bag calls it), `held` (a micro file of the model in the hand; its grip is at the bottom, its haft along `+y`, its edge towards `+z`; see `tools/isle_micro.py`), `ingredient` (a kind of the recipe, e.g. `vegetable`; picked, carried, used up by cooking; the plant bears again after `growMinutes`), `cook` (a meal that is grilled at a burning fire instead, F; needs `meal` and a `fire` block), `eat` (text shown when eaten), `effects` |
+| `items[]` | `id`, `prop`, `name`, `prompt`, `message`, `voice`, `grants` (`dig`, `compass`, `torch`, `pick`), `buried` (can only be taken once it is dug out), `meal` (opened with the pickaxe and eaten; back after `refillMinutes`), `icon` (the picture in the bag and on the tool bar: `spade`, `pickaxe`, `axe`, `torch`, `bottle`, `rope`, `coconut`, `corn`, `carrot`, `cabbage`, `herb`, `book`, `key`, `compass`, `bag`, `note`, `cassette`, `can`, `cog`; without it a tool takes the picture of its kind), `tool` (the ability it grants that makes it a tool: `dig`, `pick`, `chop`), `toolName` (what the bag calls it), `held` (a micro file of the model in the hand; its grip is at the bottom, its haft along `+y`, its edge towards `+z`; see `tools/isle_micro.py`), `ingredient` (a kind of the recipe, e.g. `vegetable`; picked, carried, used up by cooking; the plant bears again after `growMinutes`), `cook` (a meal that is grilled at a burning fire instead, F; needs `meal` and a `fire` block), `eat` (text shown when eaten), `effects` |
 | `interactables[]` | `id`, `pos`, `radius`, `prompt`, `needs` (flags), `missing` (text), `missingVoice`, `dusk` (only at the clock's `stop`; earlier, the player is offered a rest), `effects` |
 | `audio` | sounds, music, speech and placed sounds; see [Sound](#sound) |
 | `regions[]` | `id`, `min`, `max`, `lit`, `unlit`: a new game paints `lit` voxels in the box to `unlit`; the `light` effect paints every `unlit` voxel in the box to `lit` |
@@ -185,6 +207,8 @@ These are scenery features, visible in the editor too.
   0 = east). Without it the air is still. A headless render shows the moment
   given by `--animtime`.
 - A micro layer's `"scale"` grows it about its base centre.
+- In the game an animal looks up from grazing and watches you when you come close,
+  and makes off when you run at it.
 - Walking animals turn with weight: the turning speed is eased (a sheep manages about
   60 degrees a second, a crab twice that), the head leads the turn, the feet step while
   the body comes round, and the further round an animal still has to go the less it
@@ -194,7 +218,7 @@ These are scenery features, visible in the editor too.
   small rigid walker), `spin ax ay az degreesPerSecond`, or
   `soar radius speed startDegrees` (circles in the air, flapping now and then;
   the model faces `+Z` with its wings along `X`).
-- At most 160 micro objects can be visible, counting those of `world.json` and
+- At most 256 micro objects can be visible, counting those of `world.json` and
   the game's props.
 
 LighthouseIsle's own micro objects are written by `tools/isle_micro.py`
@@ -235,11 +259,14 @@ float stereo at 44.1 kHz.
 | `music` | `title`, `explore`, `win`: pieces that cross-fade with the screen and the quest |
 | `voices` | line id to file; used by the `voice` effect, an item's `voice` and an interaction's `missingVoice` |
 | `intro` | the line read with the intro panel |
+| `say` | what he says at a moment of play: event name to a line id or a list of them, taken in turn, with a cooldown (the events the code names: `chop`, `wood_enough`, `stone`, `stones_enough`, `eat_<item>`, `refuse`, `torch_on`, `fire_lit`, `fire_out`, `mission_open_<id>`, `mission_done_<id>`, `swim_first`, `dive_first`, `breath_low`, `surface`, `gasp`; the diving ones are said once, the others again after a while). The words are in `audio/lines.json`, the code only names the moment |
 | `emitters[]` | a placed sound: `sound`, either `layer` (a micro layer; the sound follows it) or `pos`, `loop: true` or `every: [min, max]` seconds, `near` / `far` (full volume / silent, metres), `gain`, `when` (flag, e.g. `fire:lit`) |
 
 Files are paths inside the scenery folder (WAV, FLAC or MP3). The effects and
 music are rebuilt from their sources with `tools/make_sounds.py`; the spoken
-lines (`audio/lines.json`) with `tools/make_voices.py` and CosyVoice.
+lines (`audio/lines.json`) with `tools/make_voices.py` and CosyVoice (the player's reference clip is `JAX.wav`, its first 10.33 s with the transcript in `ref.txt`; seed 7, the shipped lines' own; compact re-rolls of a few short lines used other seeds).
+
+The `dive` block (`airSeconds`, `recoverSeconds`) switches diving on.
 
 ## Testing
 
@@ -252,8 +279,8 @@ This runs the unit tests (the game rules are in `tests/test_game_*.cpp`) and
 temporary save folder and checks that the scenery is left untouched. A script
 (`VF_GAME_SCRIPT=file`) drives the game at a fixed 60 Hz; its commands are
 listed in `src/app/game/game_script.cpp`. The stair waypoints of the island
-come from `lighthouse_info()` in `tools/isle_nature.py`. No automated run plays
-the whole quest through any more.
+come from `lighthouse_info()` in `tools/isle_nature.py`. The playthrough finishes
+the main quest by teleport; it does not walk the way between its places.
 
 `VF_HUD_SHOT=<frame>:<file.ppm>` captures the view with the HUD and menus, also
 in a headless `--smoke` run (the file has red and blue swapped).
@@ -270,10 +297,10 @@ in a headless `--smoke` run (the file has red and blue swapped).
 
 ## Not there yet
 
-Creature behaviour that reacts to the player beyond stepping round them,
-falling objects, gamepad input, more than one save slot in the menu, levels
-larger than the 102.4 m world, and packaged builds.
+Creature behaviour that reacts to more than your nearness (food, tools, sound),
+falling objects, and levels
+larger than the 102.4 m world.
 
-Known rough edges: shadows baked for a
-prop remain until the next world rebuild after it is picked up; the torch does
-not cast shadows.
+Known rough edges: a prop's sun shadow goes
+within seconds of picking it up, but the faint darkening baked under it stays
+until the next world rebuild.

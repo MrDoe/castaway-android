@@ -6,6 +6,7 @@
 #include "app/sun_angles.hpp"
 #include "app/ui/sun_time.hpp"
 #include "app/world/store_overlay.hpp"
+#include "game/gamepad.hpp"
 #include "game/dig.hpp"
 #include "game/well.hpp"
 #include "voxel/micro_field.hpp"
@@ -76,44 +77,23 @@ bool App::initGame()
     g.headless = m_args.selftest || m_args.smokeFrames > 0 || !m_args.shot.empty() ||
                  !m_args.shots.empty();
     const char* dir = getenv("VF_SAVE_DIR");
-    g.saveDir = (dir && *dir) ? dir : g.root + "/saves/slot1";
+    const bool ownDir = dir && *dir;
+    // the settings sit beside the slots and say which one is played
+    g.saveBase = ownDir ? std::string(dir) : g.root + "/saves";
+    g.settingsFile = g.saveBase + "/settings.json";
+    vf::game::Settings chosen = g.settings;
+    vf::game::loadSettings(g.settingsFile, chosen);
+    g.slot = chosen.saveSlot;
+    g.saveDir = gameSlotDir(g.slot);
 
     if (m_args.newGame && !vf::game::retireSave(g.saveDir, "old")) {
         spdlog::critical("game: cannot set the old save aside - not starting over it");
         return false;
     }
     bool fresh = false;
-    switch (vf::game::loadGame(g.saveDir, g.state)) {
-    case vf::game::LoadResult::Loaded:
-        spdlog::info("game: continuing the save in '{}'", g.saveDir);
-        break;
-    case vf::game::LoadResult::Corrupt:
-        spdlog::warn("game: the save in '{}' cannot be read - setting it aside",
-                     g.saveDir);
-        if (!vf::game::retireSave(g.saveDir, "unreadable"))
-            return false;
-        fresh = true;
-        break;
-    case vf::game::LoadResult::Outdated:
-        spdlog::warn("game: the island has changed since the save in '{}' - setting "
-                     "it aside and starting over", g.saveDir);
-        if (!vf::game::retireSave(g.saveDir, "old"))
-            return false;
-        fresh = true;
-        break;
-    case vf::game::LoadResult::None:
-        // terrain edits without a save belong to an unfinished start
-        if (!vf::game::retireSave(g.saveDir, "orphan"))
-            return false;
-        fresh = true;
-        break;
-    }
-    g.state.normaliseEquipped(g.data);
-    if (fresh) {
-        g.state = vf::game::GameState::newGame(g.data);
-        g.prepareWorld = true;
-        spdlog::info("game: new game, saving to '{}'", g.saveDir);
-    }
+    if (!gameReadSlot(g.saveDir, g.state, fresh))
+        return false;
+    g.prepareWorld = fresh;
     std::error_code ec;
     std::filesystem::create_directories(g.saveDir, ec);
     if (ec) {
@@ -126,8 +106,6 @@ bool App::initGame()
     if (!gameRefreshProps())
         return false;
     g.state.advanceClock(g.data.clock, 0.f); // pull an odd saved time into the day
-    const char* slot = getenv("VF_SAVE_DIR");
-    g.settingsFile = (slot && *slot ? g.saveDir : g.root + "/saves") + "/settings.json";
     // the player's own time of day, if any, before the first load bakes the
     // shadows (the other settings are applied once the engine is up)
     vf::game::Settings saved = g.settings;
@@ -149,6 +127,104 @@ bool App::initGame()
     if (!g.headless)
         g.audio.init();
     return true;
+}
+
+// Slot 1 is where the only save has always been; VF_SAVE_DIR is that folder
+// itself, with the other slots inside it.
+std::string App::gameSlotDir(int slot) const
+{
+    const char* dir = getenv("VF_SAVE_DIR");
+    if (dir && *dir)
+        return slot == 1 ? m_game.saveBase : m_game.saveBase + "/slot" + std::to_string(slot);
+    return m_game.saveBase + "/slot" + std::to_string(slot);
+}
+
+bool App::gameReadSlot(const std::string& dir, vf::game::GameState& state, bool& fresh)
+{
+    fresh = false;
+    switch (vf::game::loadGame(dir, state)) {
+    case vf::game::LoadResult::Loaded:
+        spdlog::info("game: continuing the save in '{}'", dir);
+        break;
+    case vf::game::LoadResult::Corrupt:
+        spdlog::warn("game: the save in '{}' cannot be read - setting it aside", dir);
+        if (!vf::game::retireSave(dir, "unreadable"))
+            return false;
+        fresh = true;
+        break;
+    case vf::game::LoadResult::Outdated:
+        spdlog::warn("game: the island has changed since the save in '{}' - setting "
+                     "it aside and starting over", dir);
+        if (!vf::game::retireSave(dir, "old"))
+            return false;
+        fresh = true;
+        break;
+    case vf::game::LoadResult::None:
+        // terrain edits without a save belong to an unfinished start
+        if (!vf::game::retireSave(dir, "orphan"))
+            return false;
+        fresh = true;
+        break;
+    }
+    state.normaliseEquipped(m_game.data);
+    if (fresh) {
+        state = vf::game::GameState::newGame(m_game.data);
+        spdlog::info("game: new game, saving to '{}'", dir);
+    }
+    return true;
+}
+
+// Only reads: a save that cannot be used is set aside when its slot is chosen.
+void App::gameListSlots()
+{
+    GameRuntime& g = m_game;
+    g.slotText.clear();
+    for (int n = 1; n <= vf::game::kSaveSlots; ++n) {
+        vf::game::GameState s;
+        std::string text = "Slot " + std::to_string(n) + ":  ";
+        switch (vf::game::loadGame(gameSlotDir(n), s)) {
+        case vf::game::LoadResult::Loaded: {
+            const int minutes = int(std::lround(s.clock * 60.f)) % (24 * 60);
+            text += s.won() ? std::string("the lamp is lit")
+                            : fmt::format("{:02d}:{:02d}, {} things found", minutes / 60,
+                                          minutes % 60, s.inventory.size());
+            break;
+        }
+        case vf::game::LoadResult::None: text += "empty"; break;
+        case vf::game::LoadResult::Outdated: text += "from an older island"; break;
+        case vf::game::LoadResult::Corrupt: text += "cannot be read"; break;
+        }
+        g.slotText.push_back(std::move(text));
+    }
+}
+
+void App::gameSwitchSlot(int slot)
+{
+    GameRuntime& g = m_game;
+    if (slot == g.slot) {
+        g.screen = GameScreen::Title;
+        return;
+    }
+    gameSave();              // what was played stays in its slot
+    m_overlayWriter.flush(); // nothing of it may land after the switch
+    const std::string dir = gameSlotDir(slot);
+    vf::game::GameState state;
+    bool fresh = false;
+    std::error_code ec;
+    if (!gameReadSlot(dir, state, fresh) ||
+        (std::filesystem::create_directories(dir, ec), ec)) {
+        gameMessage("That saved game could not be opened.");
+        return;
+    }
+    g.slot = slot;
+    g.saveDir = dir;
+    g.settings.saveSlot = slot;
+    vf::game::saveSettings(g.settingsFile, g.settings);
+    setOverlayPathOverride(g.saveDir + "/" + vf::game::kEditsFile);
+    g.state = std::move(state);
+    g.state.advanceClock(g.data.clock, 0.f);
+    gameEnterState(fresh);
+    g.screen = GameScreen::Title;
 }
 
 // The sun follows the day clock; an explicit --sun wins (for screenshots).
@@ -627,6 +703,7 @@ void App::gameSetFire(bool lit)
     else
         g.state.litRegions.erase(region);
     gamePaintRegion(region, lit);
+    gameSay(lit ? "fire_lit" : "fire_out", 60.f);
     vkDeviceWaitIdle(m_ctx.device());
     uploadLightSources(); // the flames are a light now (or no longer)
 }
@@ -653,6 +730,7 @@ bool App::gameChop(glm::vec3 ro, glm::vec3 rd)
         g.audio.play("pickup");
         gameMessage("A log falls apart (" + std::to_string(g.state.wood) + " of " +
                     std::to_string(chop.need) + ").");
+        gameSay(g.state.wood >= chop.need ? "wood_enough" : "chop", 120.f);
         gameSave();
     }
     return true;
@@ -948,6 +1026,7 @@ void App::gameDig()
     // A tool is never used on an animal.
     if (animalOnRay(ro, rd, inReach ? hit.dist : g.data.reach)) {
         gameMessage(g.data.animalRefusal);
+        gameSay("refuse", 25.f);
         return;
     }
     const std::string tool = g.state.heldTool(g.data);
@@ -1009,6 +1088,7 @@ void App::gameDig()
             g.audio.play("pickup");
             gameMessage("A stone breaks loose (" + std::to_string(g.state.stones) + " of " +
                         std::to_string(g.data.quarry.need) + ").");
+            gameSay(g.state.stones >= g.data.quarry.need ? "stones_enough" : "stone", 150.f);
         } else if (g.state.stones >= g.data.quarry.need) {
             gameMessage("You have all the stones you need.");
         }
@@ -1044,6 +1124,7 @@ void App::gameEat()
         const vf::game::ItemDef* item = g.data.item(eaten);
         g.audio.play(item && item->cook ? "pickup" : "step_stone");
         gameMessage(item && !item->eatMessage.empty() ? item->eatMessage : "You eat it.");
+        gameSay("eat_" + eaten, 20.f); // e.g. eat_corn: the grilled cob
         gameSave();
     } else if (!g.player.onTrunk) {
         bool corn = false, nut = false;
@@ -1087,6 +1168,12 @@ void App::gameSyncProps()
         if (bool(m_microHidden[index]) == hide)
             continue;
         m_microHidden[index] = hide;
+        m_furnitureCells.reset();
+        // its shadow goes with it: leave it out of the sun test and test again
+        m_microOccluders[index].castsBaked = !hide;
+        m_relightOccludersStale = true;
+        m_sunSweep.invalidate();
+        m_meshSweep.invalidate();
         const vf::voxel::MicroOccluder& o = m_microOccluders[index];
         const glm::vec3 base(0.5f * (o.aabbMin.x + o.aabbMax.x), o.aabbMin.y,
                              0.5f * (o.aabbMin.z + o.aabbMax.z));
@@ -1162,7 +1249,46 @@ void App::gameToggleTorch()
         return;
     g.state.torchOn = !g.state.torchOn;
     g.audio.play("click");
+    if (g.state.torchOn)
+        gameSay("torch_on", 120.f);
     spdlog::info("game: torch {}", g.state.torchOn ? "on" : "off");
+}
+
+// The breath: it drains with the head below the surface and comes back above it. Out of air
+// he strikes for the surface (a panic stroke, see Player::step), gasps, and is fine; there is
+// no drowning, only the scare. What he says about the water is a few firsts, said once.
+void App::gameAdvanceBreath(float dt)
+{
+    GameRuntime& g = m_game;
+    const vf::game::DiveDef& d = g.data.dive;
+    if (!d.enabled)
+        return;
+    const auto first = [&](const char* event) {
+        const std::string flag = std::string("said:") + event;
+        if (g.state.has(flag))
+            return;
+        g.state.flags.insert(flag);
+        gameSay(event, 0.f);
+    };
+    const float eye = g.player.pos.y + g.data.player.eye;
+    const bool under = g.player.inWater && eye < g.data.player.waterLevel - 0.08f;
+    if (g.player.inWater && g.player.pos.y < g.data.player.waterLevel - 1.0f)
+        first("swim_first");
+    if (under) {
+        first("dive_first");
+        g.underTime += dt;
+        g.air = std::max(0.f, g.air - dt / d.airSeconds);
+        if (g.air < 0.3f)
+            gameSay("breath_low", 14.f);
+        if (g.air <= 0.f)
+            g.panic = true;
+    } else {
+        if (g.underTime > 5.f)
+            gameSay(g.panic ? "gasp" : "surface", 20.f);
+        g.underTime = 0.f;
+        g.panic = false;
+        g.air = std::min(1.f, g.air + dt / d.recoverSeconds);
+    }
 }
 
 // A mission that has just opened or been finished says so, once (the flags
@@ -1174,6 +1300,7 @@ void App::gameCheckMissions()
         const std::string seen = "mission:" + m.id + ":open", done = "mission:" + m.id + ":done";
         if (g.state.missionOpen(g.data, m) && !g.state.has(seen)) {
             g.state.flags.insert(seen);
+            gameSay("mission_open_" + m.id, 30.f);
             if (m.id != "main") {
                 gameMessage("New mission: " + m.title + "  (J)");
                 g.audio.play("pickup");
@@ -1181,6 +1308,7 @@ void App::gameCheckMissions()
         }
         if (g.state.has(seen) && g.state.missionDone(g.data, m) && !g.state.has(done)) {
             g.state.flags.insert(done);
+            gameSay("mission_done_" + m.id, 30.f);
             gameMessage("Mission complete: " + m.title);
         }
     }
@@ -1218,20 +1346,15 @@ void App::gameReturnToStart()
     m_taaFirstFrame = true;
 }
 
-void App::gameNewGame()
+// The state has been replaced (a new game, another saved game): forget what
+// belonged to the old one and rebuild the world for it. `fresh`: a new game.
+void App::gameEnterState(bool fresh)
 {
     GameRuntime& g = m_game;
-    m_overlayWriter.flush(); // nothing of the old game may land after the move
-    if (!vf::game::retireSave(g.saveDir, "old")) {
-        gameMessage("The old save could not be set aside.");
-        return;
-    }
-    g.state = vf::game::GameState::newGame(g.data);
     g.player = {}; // not still up a palm
-    g.prepareWorld = true;
+    g.prepareWorld = fresh;
     g.worldReady = false;
-    g.screen = GameScreen::Intro;
-    g.started = false;
+    g.started = !fresh;
     g.messages.clear();
     g.winText.clear();
     g.audio.mixer()->hush();
@@ -1247,11 +1370,25 @@ void App::gameNewGame()
     else
         setSunAngles(m_args.sunElev, m_args.sunAzim);
     gameApplyClock();
-    // pristine terrain: drop the edited store and rebuild the world
+    // pristine terrain: drop the edited store and rebuild the world; the
+    // reload then replays the blocks stored in the slot, if any
     m_layers.invalidateStore();
     m_liveEditor.clear();
     requestWorldReload();
     g.reloadPending = true;
+}
+
+void App::gameNewGame()
+{
+    GameRuntime& g = m_game;
+    m_overlayWriter.flush(); // nothing of the old game may land after the move
+    if (!vf::game::retireSave(g.saveDir, "old")) {
+        gameMessage("The old save could not be set aside.");
+        return;
+    }
+    g.state = vf::game::GameState::newGame(g.data);
+    gameEnterState(true);
+    g.screen = GameScreen::Intro;
     spdlog::info("game: starting over");
 }
 
@@ -1268,6 +1405,7 @@ GameKeys App::gamePollKeys()
                float(down(GLFW_KEY_A) || down(GLFW_KEY_LEFT));
     k.run = down(GLFW_KEY_LEFT_SHIFT) || down(GLFW_KEY_RIGHT_SHIFT);
     k.jump = down(GLFW_KEY_SPACE);
+    k.dive = down(GLFW_KEY_C) || down(GLFW_KEY_LEFT_CONTROL);
     k.use = down(GLFW_KEY_E) || down(GLFW_KEY_ENTER);
     k.torch = down(GLFW_KEY_L);
     k.drink = down(GLFW_KEY_Q);
@@ -1286,9 +1424,65 @@ GameKeys App::gamePollKeys()
     }
     // the button only digs while it belongs to the game, not to a menu
     k.dig = m_window.mouseCaptured() && m_window.mouseDown(GLFW_MOUSE_BUTTON_LEFT);
+    gameAddPad(k);
     return k;
 }
 #endif // VF_MOBILE
+
+// The first gamepad plugged in adds to what the keys ask for (game/gamepad.hpp).
+bool App::gameAddPad(GameKeys& k)
+{
+#ifdef VF_MOBILE
+    (void)k; // the phone has no GLFW, and its own touch controls
+    return false;
+#else
+    for (int jid = GLFW_JOYSTICK_1; jid <= GLFW_JOYSTICK_LAST; ++jid) {
+        GLFWgamepadstate s;
+        if (!glfwJoystickIsGamepad(jid) || !glfwGetGamepadState(jid, &s))
+            continue;
+        vf::game::PadState p;
+        p.leftX = s.axes[GLFW_GAMEPAD_AXIS_LEFT_X];
+        p.leftY = s.axes[GLFW_GAMEPAD_AXIS_LEFT_Y];
+        p.rightX = s.axes[GLFW_GAMEPAD_AXIS_RIGHT_X];
+        p.rightY = s.axes[GLFW_GAMEPAD_AXIS_RIGHT_Y];
+        p.leftTrigger = s.axes[GLFW_GAMEPAD_AXIS_LEFT_TRIGGER];
+        p.rightTrigger = s.axes[GLFW_GAMEPAD_AXIS_RIGHT_TRIGGER];
+        const auto held = [&s](int button) { return s.buttons[button] == GLFW_PRESS; };
+        p.a = held(GLFW_GAMEPAD_BUTTON_A);
+        p.b = held(GLFW_GAMEPAD_BUTTON_B);
+        p.x = held(GLFW_GAMEPAD_BUTTON_X);
+        p.y = held(GLFW_GAMEPAD_BUTTON_Y);
+        p.leftBumper = held(GLFW_GAMEPAD_BUTTON_LEFT_BUMPER);
+        p.rightBumper = held(GLFW_GAMEPAD_BUTTON_RIGHT_BUMPER);
+        p.back = held(GLFW_GAMEPAD_BUTTON_BACK);
+        p.start = held(GLFW_GAMEPAD_BUTTON_START);
+        p.leftThumb = held(GLFW_GAMEPAD_BUTTON_LEFT_THUMB);
+        p.up = held(GLFW_GAMEPAD_BUTTON_DPAD_UP);
+        p.down = held(GLFW_GAMEPAD_BUTTON_DPAD_DOWN);
+        p.left = held(GLFW_GAMEPAD_BUTTON_DPAD_LEFT);
+        const vf::game::PadInput in = vf::game::readPad(p, m_game.screen != GameScreen::Playing);
+        k.move = glm::clamp(k.move + in.move, glm::vec2(-1.f), glm::vec2(1.f));
+        k.look = in.look;
+        k.run = k.run || in.run;
+        k.jump = k.jump || in.jump;
+        k.dive = k.dive || in.dive;
+        k.use = k.use || in.use;
+        k.dig = k.dig || (in.dig && m_game.screen == GameScreen::Playing);
+        k.torch = k.torch || in.torch;
+        k.drink = k.drink || in.drink;
+        k.meal = k.meal || in.meal;
+        k.pause = k.pause || in.pause;
+        k.bag = k.bag || in.bag;
+        k.book = k.book || in.book;
+        if (in.wheel != m_game.prevPadWheel)
+            k.wheel = in.wheel != 0 ? in.wheel : k.wheel;
+        m_game.prevPadWheel = in.wheel;
+        return true;
+    }
+    m_game.prevPadWheel = 0;
+    return false;
+#endif
+}
 
 void App::gameFootsteps(bool moving, bool run, float walkedBefore, float dt)
 {
@@ -1562,6 +1756,16 @@ bool App::gameMenu(const std::string& action)
         gameSave();
         g.started = true;
         g.screen = GameScreen::Title;
+    } else if (action == "slots" && at == GameScreen::Title) {
+        gameListSlots();
+        g.screen = GameScreen::Slots;
+    } else if (action == "back" && at == GameScreen::Slots) {
+        g.screen = GameScreen::Title;
+    } else if (action.rfind("slot ", 0) == 0 && at == GameScreen::Slots) {
+        const int n = std::atoi(action.c_str() + 5);
+        if (n < 1 || n > vf::game::kSaveSlots)
+            return false;
+        gameSwitchSlot(n);
     } else if (action == "options" &&
                (at == GameScreen::Title || at == GameScreen::Paused)) {
         g.optionsBack = at;
@@ -1692,6 +1896,7 @@ void App::updateGame(float dt)
 #endif
     if (g.quit)
         return;
+    g.running = false; // set again below while he is playing and does run
     const bool useEdge = keys.use && !g.prevUse;
     const bool torchEdge = keys.torch && !g.prevTorch;
     const bool drinkEdge = keys.drink && !g.prevDrink;
@@ -1720,7 +1925,7 @@ void App::updateGame(float dt)
             gameSave();
         } else if (g.screen == GameScreen::ConfirmNew) {
             gameMenu("no");
-        } else if (g.screen == GameScreen::Options) {
+        } else if (g.screen == GameScreen::Options || g.screen == GameScreen::Slots) {
             gameMenu("back");
         } else if (g.screen != GameScreen::Title && g.screen != GameScreen::GameOver) {
             g.screen = GameScreen::Playing;
@@ -1758,12 +1963,20 @@ void App::updateGame(float dt)
     m_window.getMouseDelta(dx, dy);
     if (capture)
         vf::Camera::applyLook(m_camera.yaw, m_camera.pitch, float(dx), float(dy));
+    if (g.screen == GameScreen::Playing) {
+        // the right stick at full tilt: 160 degrees a second round, 115 up and down
+        m_camera.yaw -= keys.look.x * 2.8f * dt;
+        m_camera.pitch = std::clamp(m_camera.pitch - keys.look.y * 2.0f * dt, -1.5533f, 1.5533f);
+    }
 
     if (g.screen == GameScreen::Playing) {
         vf::game::PlayerInput in;
         in.move = keys.move;
         in.run = keys.run && !g.state.weak();
         in.jump = keys.jump;
+        in.dive = keys.dive && g.data.dive.enabled;
+        in.pitch = m_camera.pitch;
+        in.panic = g.panic;
         in.yaw = m_camera.yaw;
         in.mayClimb = !g.state.weak();
         const float walkedBefore = g.player.walked;
@@ -1783,6 +1996,7 @@ void App::updateGame(float dt)
         }
         if (!m_args.camSet)
             m_camera.pos = g.player.eyePos(g.data.player);
+        g.running = in.run && g.player.walked - walkedBefore > 1.2f * g.data.player.walkSpeed * dt;
         gameFootsteps(glm::length(keys.move) > 0.1f, keys.run, walkedBefore, dt);
         gameFindTargets();
         if (useEdge)
@@ -1814,6 +2028,7 @@ void App::updateGame(float dt)
         g.autosaveIn -= dt;
         if (g.autosaveIn <= 0.0f)
             gameSave();
+        gameAdvanceBreath(dt);
         gameAdvanceNeeds(dt);
         for (GameMessage& m : g.messages)
             m.ttl -= dt;

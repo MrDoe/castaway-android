@@ -9,6 +9,7 @@
 #include <spdlog/spdlog.h>
 
 #include <algorithm>
+#include <chrono>
 
 namespace vf {
 namespace app {
@@ -83,6 +84,26 @@ void App::gameSpeak(const std::string& line)
         m_game.audio.mixer()->say(kVoice + line);
 }
 
+void App::gameSay(const std::string& event, float cooldown)
+{
+    GameRuntime& g = m_game;
+    const auto it = g.data.audio.say.find(event);
+    if (it == g.data.audio.say.end())
+        return;
+    const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    const auto last = g.saidAt.find(event);
+    if (last != g.saidAt.end() && now - last->second < double(cooldown))
+        return;
+    const std::vector<std::string>& lines = it->second;
+    size_t& next = g.saidNext[event];
+    const std::string& id = lines[next % lines.size()];
+    if (g.audio.mixer()->queued(kVoice + id))
+        return;
+    ++next;
+    g.saidAt[event] = now;
+    gameSpeak(id);
+}
+
 // Where an emitter is heard from now; false while its object is not there.
 bool App::gameEmitterPlace(size_t i, vf::audio::Place& out)
 {
@@ -109,6 +130,7 @@ void App::gameUpdateAudio(float dt)
     const bool fromTitle = g.screen == GameScreen::Options &&
                            g.optionsBack == GameScreen::Title;
     const bool title = g.screen == GameScreen::Title || g.screen == GameScreen::Intro ||
+                       g.screen == GameScreen::Slots ||
                        (g.screen == GameScreen::ConfirmNew &&
                         g.confirmBack == GameScreen::Title) ||
                        fromTitle;

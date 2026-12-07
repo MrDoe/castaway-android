@@ -150,17 +150,8 @@ void main()
         gUnderwater = uw;
         if (!uw && (gRenderFlags & 8) != 0)
             col = openSea(ro, rd, col);
-        if (uw) {
-            // camera submerged staring at sky: tint like the SVO miss branch
-            float t0, t1;
-            float tU = 60.0;
-            if (rayAABB(ro, 1.0 / rd, t0, t1)) {
-                float tExit = (rd.y > 0.001) ? (kWaterLevel - ro.y) / rd.y : t1;
-                tU = max(0.0, min(tExit, t1));
-            }
-            col *= exp(-tU * vec3(0.35, 0.18, 0.12) * 3.0);
-            col = mix(col, vec3(0.05, 0.14, 0.13), clamp(tU * 0.8, 0.0, 0.85));
-        }
+        if (uw)
+            col = seaFromInside(ro, rd);
         oHdr = vec4(col, 1.0);
         oGPos = vec4(0.0, 0.0, 0.0, 0.0);
         oGNorm = vec4(0.0, 0.0, 0.0, 0.0);
@@ -510,8 +501,7 @@ void main()
 
     // underwater volumetric when the camera itself is submerged
     if (gUnderwater) {
-        col *= exp(-t * vec3(0.35, 0.18, 0.12) * 3.0);
-        col = mix(col, vec3(0.05, 0.14, 0.13), clamp(t * 0.8, 0.0, 0.85));
+        col = underwaterFog(col, t);
     }
 
     // Brush hover preview: tint the splats whose centre lies inside the

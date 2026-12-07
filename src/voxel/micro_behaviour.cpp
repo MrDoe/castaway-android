@@ -87,6 +87,10 @@ void MicroBehaviour::reset(glm::vec3 pos, float seedIn)
     escapeValid = false;
     turnLean = 0.f;
     yawVel = 0.f;
+    yawTotal = 0.f;
+    watching = false;
+    watchBlend = 0.f;
+    fleeLeft = 0.f;
     angle = startAngle;
     airTime = 0.f;
     if (kind != Kind::Grazer) {
@@ -162,6 +166,22 @@ bool MicroBehaviour::configure(const std::string& spec)
         startAngle = glm::radians(start);
         return true;
     }
+    if (word == "swim") {
+        // swim RADIUS SPEED [START_DEG [BOB_M]]: a fish on a circle about its place, rising and
+        // sinking a little, its whole body beating from side to side. It moves as one piece.
+        float r = 0.f, s = 0.f, start = 0.f, bob = 0.35f;
+        if (!(in >> r >> s) || !(r > 0.f) || !(s > 0.f))
+            return false;
+        in >> start;
+        in >> bob;
+        kind = Kind::Swim;
+        orbit = r;
+        speed = s;
+        bobAmp = std::max(0.f, bob);
+        startAngle = glm::radians(start);
+        rigid = true;
+        return true;
+    }
     return false;
 }
 
@@ -182,6 +202,19 @@ void MicroBehaviour::updateAirborne(float dt)
         angle = std::fmod(angle + turnRate * dt, kTau);
         offset = glm::vec3(0.f);
         rot = axisRotation(spinAxis, angle);
+        return;
+    }
+    if (kind == Kind::Swim) {
+        angle = std::fmod(angle + speed / orbit * dt, kTau);
+        // the beat quickens with the pace; each fish has its own phase
+        const float beat = std::sin(airTime * (4.5f + 2.2f * speed) + startAngle * 3.f);
+        offset = glm::vec3(orbit * std::cos(angle),
+                           bobAmp * std::sin(airTime * 0.45f + startAngle * 1.7f),
+                           orbit * std::sin(angle));
+        heading = std::atan2(-std::sin(angle), std::cos(angle)) + 0.17f * beat;
+        rot = axisRotation(glm::vec3(0, 1, 0), heading) *
+              axisRotation(glm::vec3(0, 0, 1), 0.06f * std::sin(airTime * 0.9f + startAngle)) *
+              axisRotation(glm::vec3(1, 0, 0), 0.05f * beat);
         return;
     }
     angle = std::fmod(angle + speed / orbit * dt, kTau);
@@ -243,7 +276,27 @@ float MicroBehaviour::grazeBlend() const
     if (command == Command::Stop)
         return 0.f;
     return std::min(smoothstep01(stateT / kGrazeEase),
-                    smoothstep01((grazeSeconds() - stateT) / kGrazeEase));
+                    smoothstep01((grazeSeconds() - stateT) / kGrazeEase)) *
+           (1.f - smoothstep01(watchBlend));
+}
+
+void MicroBehaviour::notice(glm::vec2 to, bool running)
+{
+    constexpr float kNear = 2.2f, kRunsAt = 4.0f; // metres
+    watching = false;
+    if (kind != Kind::Grazer || command != Command::Auto || frozen || (clip && clipActive))
+        return;
+    const float distance = glm::length(to);
+    if (distance > kRunsAt || distance < 1e-3f)
+        return;
+    const float towards = std::atan2(to.x, to.y);
+    if (running) {
+        fleeLeft = 3.0f;
+        fleeYaw = std::remainder(towards + 3.14159265f, 6.28318531f);
+    } else if (distance < kNear) {
+        watching = true;
+        watchYaw = towards;
+    }
 }
 
 void MicroBehaviour::update(float dt)
@@ -335,6 +388,25 @@ void MicroBehaviour::update(float dt)
     } else if (command == Command::Stop) {
         state = State::Graze;
         stateT = 0.f;
+    } else if (fleeLeft > 0.f) {
+        fleeLeft = std::max(0.f, fleeLeft - dt);
+        state = State::Walk;
+        stateT = 0.f;
+        // away from him, unless it is already turning round something in the way
+        if (!hasHeadingTarget) {
+            headingTarget = fleeYaw;
+            hasHeadingTarget = std::abs(std::remainder(fleeYaw - heading, 6.28318531f)) > 0.1f;
+        }
+    } else if (watching) {
+        if (state != State::Graze) {
+            state = State::Graze;
+            stateT = 0.f;
+        }
+        // the head alone looks as far as it reaches; further round, the body helps
+        if (!hasHeadingTarget && std::abs(std::remainder(watchYaw - heading, 6.28318531f)) > 0.9f) {
+            headingTarget = watchYaw;
+            hasHeadingTarget = true;
+        }
     } else if (state == State::Walk) {
         if (stateT > walkSeconds()) {
             state = State::Graze;
@@ -346,6 +418,9 @@ void MicroBehaviour::update(float dt)
             stateT = 0.f;
         }
     }
+    watchBlend += std::clamp((watching && fleeLeft <= 0.f ? 1.f : 0.f) - watchBlend,
+                             -1.2f * dt, 1.2f * dt);
+
     // A distance-clocked clip TRAVELS; a time-clocked one performs in place.
     // Stop and Graze commands still hold it, and a fully-blocked scan parks
     // it (the response sets Graze).
@@ -380,8 +455,9 @@ void MicroBehaviour::update(float dt)
     // proportional to the angle left, so the body speeds up into the turn and
     // slows into its end. A sheep turns about 60 degrees a second, not 115 as
     // the old fixed rate said, and a small crab twice as fast.
-    const float maxTurn = rigid ? 2.6f : 1.05f;  // rad/s
-    const float turnAccel = rigid ? 10.f : 3.2f; // rad/s^2
+    const float hurry = fleeLeft > 0.f ? 2.5f : 1.f; // startled: quicker in everything
+    const float maxTurn = (rigid ? 2.6f : 1.05f) * hurry;  // rad/s
+    const float turnAccel = (rigid ? 10.f : 3.2f) * hurry; // rad/s^2
     float remaining = 0.f; // the angle left to a target, signed
     float wantRate = 0.f;
     if (hasHeadingTarget) {
@@ -409,6 +485,7 @@ void MicroBehaviour::update(float dt)
     float yawDelta = heading - prevHeading;
     while (yawDelta > 3.14159265f) yawDelta -= 6.28318531f;
     while (yawDelta < -3.14159265f) yawDelta += 6.28318531f;
+    yawTotal += yawDelta;
     const float turnRate = yawDelta / std::max(dt, 1e-4f);
     // How much of its walking speed the animal keeps: it turns first and walks
     // after - the further round it still has to go, the less it advances, until
@@ -433,6 +510,8 @@ void MicroBehaviour::update(float dt)
             while (d > 3.14159265f) d -= 6.28318531f;
             while (d < -3.14159265f) d += 6.28318531f;
             headTurn = glm::clamp(d, -0.6f, 0.6f);
+        } else if (watching) {
+            headTurn = glm::clamp(std::remainder(watchYaw - heading, 6.28318531f), -0.9f, 0.9f);
         } else {
             headTurn = glm::clamp(turnRate * 0.45f, -0.4f, 0.4f);
         }
@@ -452,17 +531,16 @@ void MicroBehaviour::update(float dt)
         // A clip carries the speed it was authored for, so playback and
         // travel stay in step; `clipSpeed` is the studio's transport control
         // (a slower playback must also cover less ground).
-        const float step = (clipMode ? clip->speed * clipSpeed : speed) * dt * moveFrac;
+        const float step = (clipMode ? clip->speed * clipSpeed : speed * (fleeLeft > 0.f ? 4.f : 1.f)) *
+                           dt * moveFrac;
         offset.x += std::sin(heading) * step;
         offset.z += std::cos(heading) * step;
         if (!clipMode) {
-            // Gait advances with DISTANCE (so feet keep rhythm). A turn is also
-            // a step: when the animal spins in place the gait must still advance,
-            // otherwise the legs freeze and the body slides. Add a contribution
-            // proportional to the yaw change, so a turn looks like stepping
-            // around rather than pivoting on frozen feet.
-            const float turnStep = std::abs(yawDelta) * 0.5f; // metres-equivalent
-            gait += ((step + turnStep) / std::max(0.05f, stride)) * 6.28318531f;
+            // Gait advances with DISTANCE (so feet keep rhythm). A turn is a step too,
+            // but not the same for every foot: animateBones adds, per leg, the way its
+            // own side moves round (yawTotal), so on a turn on the spot the legs of one
+            // side step forwards and the others backwards.
+            gait += (step / std::max(0.05f, stride)) * 6.28318531f;
         }
     }
 
@@ -638,7 +716,12 @@ void MicroBehaviour::animateBones()
             const bool front = glm::dot(b.a, fwd) > glm::dot(rig.center, fwd);
             const bool leftSide = glm::dot(b.a - rig.center, side) >= 0.f;
             const float beat = (front ? 0.25f : 0.f) + (leftSide ? 0.f : 0.5f);
-            float u = gaitPhase / 6.28318531f + beat;
+            // A foot at a lateral distance from the middle also moves with the turn:
+            // forwards on the outside, backwards on the inside. Its phase takes that
+            // distance in strides, so the legs step round instead of walking on the spot.
+            const float lateral = glm::dot(b.a - rig.center, side);
+            const float turnPhase = yawTotal * lateral / std::max(0.05f, this->stride);
+            float u = gaitPhase / 6.28318531f + turnPhase + beat;
             u -= std::floor(u);
             // STANCE: the hoof sweeps backwards at exactly the speed the body
             // advances, so it stays planted instead of skating. SWING: it
@@ -657,11 +740,6 @@ void MicroBehaviour::animateBones()
                 sweep = 1.f - 2.f * smoothstep01(s);
             }
             angle = sweep * amp;
-            // TURNING: a turn is a step too. The inside legs take the shorter
-            // stride, and the body's bank (turnLean) is the same signal, so
-            // the feet and the lean agree instead of the animal pivoting on
-            // frozen legs.
-            angle += turnLean * 0.9f * (leftSide ? 1.f : -1.f);
             // A grazing animal STANDS on four feet.
             angle *= (1.f - grazeBlend);
             break;

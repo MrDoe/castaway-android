@@ -36,11 +36,12 @@ struct MicroBehaviour {
     // windmill rotor); a soarer circles in the air, flapping now and then.
     // A hinge is a door: it turns about an upright axis between shut and open
     // when told to, and otherwise stays where it is.
-    enum class Kind { Grazer, Spin, Soar, Hinge };
+    enum class Kind { Grazer, Spin, Soar, Hinge, Swim };
     Kind kind = Kind::Grazer;
     glm::vec3 spinAxis { 0.f, 0.f, 1.f };
     float turnRate = 0.f;   // Spin: radians per second
-    float orbit = 0.f;      // Soar: the circle's radius (m), flown at `speed`
+    float orbit = 0.f;      // Soar / Swim: the circle's radius (m), flown at `speed`
+    float bobAmp = 0.f;     // Swim: how far it rises and sinks about its depth (m)
     float startAngle = 0.f; // Soar: where on the circle it starts (rad)
     float angle = 0.f;      // Spin / Soar: the current turn (rad)
     float airTime = 0.f;    // Spin / Soar: seconds in motion
@@ -80,6 +81,17 @@ struct MicroBehaviour {
         Stop,   // stand still
     };
     Command command = Command::Auto;
+
+    // Someone is about (game mode): `to` is from the animal to him over the ground
+    // (x, z), `running` that he moves at a run. A grazer deciding for itself looks
+    // up at him when he is close, and makes off when he runs at it. Call every
+    // frame before update().
+    void notice(glm::vec2 to, bool running);
+    bool watching = false;   // stands and looks
+    float watchYaw = 0.f;    // towards him
+    float watchBlend = 0.f;  // 0 head as the graze has it .. 1 head up, eased
+    float fleeLeft = 0.f;    // seconds it still hurries away
+    float fleeYaw = 0.f;
 
     // The configuration. The defaults suit a 1.3 m animal; a manifest can
     // override them through the layer's "behaviour" block.
@@ -153,6 +165,10 @@ struct MicroBehaviour {
     // The yaw RATE (rad/s), eased: a turn starts and ends gently, like a body
     // with weight, instead of changing speed from one frame to the next.
     float yawVel = 0.f;
+    // The yaw turned through so far, unwrapped (rad). A foot at a distance `s` from the
+    // body's middle moves yawTotal * s relative to it, forwards on one side and backwards
+    // on the other: the legs read this to step round correctly.
+    float yawTotal = 0.f;
     float headingTarget = 0.f;
     bool hasHeadingTarget = false;
 

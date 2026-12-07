@@ -30,6 +30,13 @@ layout(location = 3) flat in vec4 vCard;  // layer, alpha, material id, tone
 layout(location = 4) flat in float vEnergy;
 layout(location = 5) flat in vec3 vTint;
 
+// Specialisation constant: the depth PRE-pass of the same shader. The cards are accumulated
+// (summed and averaged in the composite), which mixes every card in a pixel, so a daisy in
+// front of a blade came out half blade and the shadow of a wall behind showed through the
+// grass. The pre-pass writes the depth of the nearest SOLID card only; the colour pass then
+// keeps just the fragments at or in front of it. Nearest wins, as it does for a plant.
+layout(constant_id = 0) const bool kDepthPass = false;
+
 layout(location = 0) out vec4 oA;
 layout(location = 1) out vec4 oB;
 layout(location = 2) out vec4 oC;
@@ -84,7 +91,10 @@ void main()
     // push it toward 0 or 1 so a blade is either there or not, and a card
     // reaches full strength. A blade widened to 1.5 px keeps most of its
     // strength (sqrt of the ink ratio), or distant grass fades to a haze.
-    const float crisp = smoothstep(0.10, 0.50, tex.a);
+    // The wild sheet's flowers and fine blades are mostly half-transparent texels (3 % of it is
+    // opaque), so a threshold at 0.5 left daisies and clumps as ghosts that show through each
+    // other: anything over about a quarter is a plant, and plant is solid.
+    const float crisp = smoothstep(0.04, 0.26, tex.a);
     const float solid = clamp(crisp * max(vCard.y, 0.97), 0.0, 0.995);
     // The root fades in over the first tenth of the card, so no blade shows
     // the card's straight lower edge: it sinks into the turf instead.
@@ -103,6 +113,12 @@ void main()
     if (dot(vWorld - pc.camPos.xyz, rd) > sceneT + 0.02)
         discard;
 
+    if (kDepthPass) {
+        if (solid * rootFade < 0.6)
+            discard; // an edge or a gap: leave it to the colour pass
+        return;
+    }
+
     vec3 n = normalize(vN);
     if (dot(n, rd) > 0.0)
         n = -n; // blades are two-sided
@@ -115,7 +131,10 @@ void main()
     vec3 alb = tex.rgb * (0.92 + 0.36 * vCard.w); // barn look-match 2026-12-04
     // The photos are vivid: a meadow in real light is greyer and yellower.
     const float luma = dot(alb, vec3(0.2126, 0.7152, 0.0722));
-    alb = mix(vec3(luma), alb, 0.58) * vec3(0.84, 0.92, 0.76); // a little greyer, and greener than straw
+    // Measured against the target picture (2026-12-06): its meadow shows about 0.55 of
+    // this brightness (the albedo is linear, so that is about 0.3 here), olive rather
+    // than lime, while the sky, the sand and the walls stay as they are.
+    alb = mix(vec3(luma), alb, 0.62) * vec3(0.27, 0.28, 0.38); // greyer, darker, olive
     // The original tuft is full of straw-coloured blades: in the noon sun the
     // meadow read as a hay field. Pull it towards green (layer 57, grass_cards.hpp).
     if (layer == 57.0)

@@ -9,7 +9,7 @@ separately. The edits are saved with the world.
 A scenery can also be played as a first-person game: see
 [Castaway](#castaway-the-game).
 
-![The Voxelforge editor in the meadow next to the barn: the sidebar shows the Carve brush](docs/images/editor_dig.jpg)
+![The island seen from the water, with the lighthouse on the left](docs/images/castaway_evening.jpg)
 
 *The editor. The sidebar on the left is the whole interface: Edit, World,
 Render, Textures, Mesh, AI and Animate.*
@@ -79,7 +79,7 @@ and lists fixes for common problems.
 ## Castaway, the game
 
 Voxelforge runs games that are defined by data in a scenery folder. The first
-one, **Castaway**, plays on LighthouseIsle: you wash ashore in the evening and
+one, **Castaway**, plays on LighthouseIsle: you wash ashore in the morning and
 have to light the lighthouse before a passing ship is gone. How to get there is
 yours to find out.
 
@@ -113,6 +113,8 @@ game loads.
 | `L` | torch, once you have one |
 | `Esc` / `F11` | pause menu / fullscreen |
 | `F12` | screenshot, saved in your pictures folder under `Voxelforge` |
+
+An Xbox-style gamepad works too ([the buttons](docs/game.md#playing)).
 
 The main menu also holds the display, rendering and sound options. Saves, options, the
 `game.json` format and testing are described in [Game mode](docs/game.md).

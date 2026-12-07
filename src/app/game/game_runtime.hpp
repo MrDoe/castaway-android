@@ -21,19 +21,20 @@
 namespace vf {
 namespace app {
 
-enum class GameScreen { Title, Intro, Playing, Paused, ConfirmNew, Options, Win, Note, GameOver, Rest, Inventory, Missions };
+enum class GameScreen { Title, Intro, Playing, Paused, ConfirmNew, Options, Win, Note, GameOver, Rest, Inventory, Missions, Slots };
 
 // What the player is asking for this frame. Movement is held state; the
 // actions are edges the update consumes once.
 struct GameKeys {
     glm::vec2 move { 0.f };
-    bool run = false, jump = false;
+    bool run = false, jump = false, dive = false;
     bool use = false, dig = false, torch = false, pause = false, drink = false, meal = false;
     bool fullscreen = false;
     bool book = false;  // the mission book opens or closes
     bool bag = false;   // the bag (inventory) opens or closes
     int slot = 0;       // a tool slot asked for, 1 = the first tool; 0 = none
     int wheel = 0;      // +1 / -1: the next or previous tool
+    glm::vec2 look { 0.f }; // a gamepad's right stick, -1..1
 };
 
 // One scripted playthrough (see game_script.cpp for the commands).
@@ -76,7 +77,10 @@ struct GameRuntime {
     vf::game::GameState state;
     vf::game::Player player;
     std::string root;         // scenery folder
-    std::string saveDir;
+    std::string saveDir;                 // the folder of the slot played
+    std::string saveBase;                // slot 1's folder is saves/slot1, or VF_SAVE_DIR
+    int slot = 1;
+    std::vector<std::string> slotText;   // what the Saved games screen says of each
 
     GameScreen screen = GameScreen::Intro;
     // where Options and "start over?" return to
@@ -105,6 +109,7 @@ struct GameRuntime {
     bool prevUse = false, prevDig = false, prevTorch = false, prevPause = false;
     bool prevDrink = false, prevMeal = false, prevBag = false, prevBook = false;
     int prevSlot = 0;
+    int prevPadWheel = 0; // a bumper changes the tool once per press
     // the tool in the hand: seconds since the last blow, and the held models
     // (micro worlds of the items' `held` files, parked until they are shown)
     float swing = 9.f;
@@ -112,6 +117,7 @@ struct GameRuntime {
     std::map<std::string, size_t> propWorld; // prop id -> micro world index
     std::vector<char> microIsHeld;           // per micro world
     float digCooldown = 0.f;
+    std::string bookSel; // the mission shown in the mission book
     float stepAccum = 0.f;    // metres walked since the last footstep
     float autosaveIn = 5.f;
     float time = 0.f;
@@ -121,6 +127,7 @@ struct GameRuntime {
     GameScreen heardScreen = GameScreen::Win; // for what starts with a screen
     std::string showPage; // Options page to open ("picture", "sound"), once
     bool wasInWater = false;
+    bool running = false; // moving at a run: the animals take fright
     float winDelay = -1.f;    // seconds until the win panel, < 0 = none
 
     // a sun change asked for a world reload that has not landed yet
@@ -134,6 +141,13 @@ struct GameRuntime {
     bool headless = false;
 
     vf::audio::AudioEngine audio;
+    // gameSay: when each event was last spoken (real seconds) and which line is next
+    std::map<std::string, double> saidAt;
+    std::map<std::string, size_t> saidNext;
+    // diving: the breath left (1 = full), whether it ran out, and how long the head was under
+    float air = 1.f;
+    bool panic = false;
+    float underTime = 0.f;
 };
 
 } // namespace app

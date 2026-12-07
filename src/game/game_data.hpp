@@ -55,6 +55,13 @@ struct ClockDef {
 };
 
 // Thirst and hunger. The meters run from 1 (full) to 0, which ends the game.
+// Diving: how long a breath lasts below the surface, and how fast it comes back above it.
+struct DiveDef {
+    bool enabled = false;
+    float airSeconds = 45.f;
+    float recoverSeconds = 3.f;
+};
+
 struct NeedsDef {
     bool enabled = false;
     float thirstMinutes = 18.f; // real minutes from the start until empty
@@ -135,6 +142,10 @@ struct ItemDef {
     // bears again after `growMinutes` real minutes (0: the needs' refillMinutes).
     std::string ingredient;
     float growMinutes = 0.f;
+    // The picture in the bag and on the tool bar (spade, pickaxe, axe, torch, bottle, rope,
+    // coconut, corn, carrot, cabbage, herb, book, key, compass, bag, note, cassette, can, cog);
+    // empty: a tool takes the picture of its kind, anything else a gem.
+    std::string icon;
 };
 
 // A sound with a place in the world: either a micro layer that carries it (an
@@ -157,6 +168,9 @@ struct AudioDef {
     std::map<std::string, std::string> music;  // "title", "explore", "win"
     std::map<std::string, std::string> voices; // line id -> file
     std::string intro;                         // line read with the intro text
+    // What he says at a moment of play: event name -> voice line ids, taken in turn
+    // ("fire_lit", "dive_first", ...; the names the game code calls, see gameSay)
+    std::map<std::string, std::vector<std::string>> say;
     std::vector<EmitterDef> emitters;
 };
 
@@ -229,6 +243,7 @@ struct GameData {
     std::vector<MachineDef> machines;
     ClockDef clock;
     NeedsDef needs;
+    DiveDef dive;
     QuarryDef quarry;
     WellDef well;
     ChopDef chop;

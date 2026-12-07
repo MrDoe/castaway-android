@@ -28,6 +28,8 @@
 
 #include <doctest/doctest.h>
 
+#include <array>
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -830,5 +832,115 @@ TEST_CASE("micro behaviour: an animal turns round with weight - eased, slowly, a
     CHECK(t > 2.0f);                                  // a body that size takes its time
     // in the first second and a half it hardly leaves its place: 0.2 m/s would be 0.3 m
     CHECK(walked < 0.12f);
-    CHECK(std::abs(b.gait) > 0.5f);                   // the feet still step round
+    CHECK(std::abs(b.yawTotal - 3.0f) < 0.1f);        // the yaw it went through is on record
+}
+
+TEST_CASE("micro behaviour: on a turn the legs of the two sides step in opposite directions")
+{
+    using namespace vf::voxel;
+    MicroBehaviour b;
+    REQUIRE(b.configure("grazer 0.2 2 0.5"));
+    b.rig = testQuadRig();
+    b.reset(glm::vec3(0.f), 0.f);
+    b.command = MicroBehaviour::Command::Walk;
+    // the rig's legs stand at x = -0.2 and +0.2 (the body's two sides), z = -0.3 and +0.3;
+    // legs 1 and 3 are on one side, 2 and 4 on the other
+    const auto angles = [&]() {
+        b.animateBones();
+        return std::array<float, 2> { boneAngleX(b.boneRot[1]), boneAngleX(b.boneRot[2]) };
+    };
+    b.gait = 0.f;
+    b.yawTotal = 0.f;
+    const auto before = angles();
+    b.yawTotal = 0.5f; // turned half a radian, the body standing where it was
+    const auto after = angles();
+    // a leg of each side: their phases move against each other, so the angles change by
+    // different amounts or in different directions (a body that walked would move both alike)
+    CHECK(std::abs((after[0] - before[0]) - (after[1] - before[1])) > 0.01f);
+}
+
+TEST_CASE("micro behaviour: a fish swims a circle about its place, rising and sinking, tail beating")
+{
+    using namespace vf::voxel;
+    MicroBehaviour b;
+    CHECK_FALSE(b.configure("swim 0 1"));       // a circle needs a radius
+    REQUIRE(b.configure("swim 2.5 0.8 40 0.3"));
+    CHECK(b.kind == MicroBehaviour::Kind::Swim);
+    CHECK(b.rigid);
+    b.reset(glm::vec3(0.f), 0.f);
+    float lo = 1e9f, hi = -1e9f, farthest = 0.f, headingSwing = 0.f;
+    float lastHeading = b.heading;
+    for (int i = 0; i < 2000; ++i) {
+        b.update(1.f / 30.f);
+        const glm::vec3 o = b.renderOffset();
+        lo = std::min(lo, o.y);
+        hi = std::max(hi, o.y);
+        farthest = std::max(farthest, std::hypot(o.x, o.z));
+        headingSwing = std::max(headingSwing, std::abs(b.heading - lastHeading));
+        lastHeading = b.heading;
+    }
+    CHECK(farthest == doctest::Approx(2.5f).epsilon(0.02));   // stays on its circle
+    CHECK(hi - lo > 0.3f);                                    // rises and sinks about its depth
+    CHECK(hi - lo < 0.7f);                                    // within the bob it was given
+    CHECK(headingSwing > 0.01f);                              // the body beats from side to side
+}
+
+namespace {
+// a sheep standing at its home, head down in the middle of a graze
+vf::voxel::MicroBehaviour grazingSheep()
+{
+    vf::voxel::MicroBehaviour b;
+    REQUIRE(b.configure("grazer 0.24 2.5 0.45"));
+    b.reset(glm::vec3(0.0f), 1.7f);
+    b.state = vf::voxel::MicroBehaviour::State::Graze;
+    b.stateT = 4.0f;
+    b.heading = 0.0f; // facing +z
+    return b;
+}
+float wrapped(float a) { return std::remainder(a, 6.28318531f); }
+} // namespace
+
+TEST_CASE("micro behaviour: a grazer looks up at someone close by and stays put")
+{
+    auto b = grazingSheep();
+    CHECK(b.grazeBlend() > 0.9f);
+    const glm::vec2 him(1.5f, 0.0f); // beside it, towards +x
+    float previous = b.grazeBlend(), jump = 0.0f;
+    for (int i = 0; i < 240; ++i) {
+        b.notice(him, false);
+        b.update(1.0f / 60.0f);
+        jump = std::max(jump, std::abs(b.grazeBlend() - previous));
+        previous = b.grazeBlend();
+    }
+    CHECK(b.grazeBlend() < 0.05f); // head up
+    CHECK(jump < 0.05f);           // raised, not snapped
+    CHECK(glm::length(glm::vec2(b.offset.x, b.offset.z)) < 0.01f);
+    // body and head together look his way (+x is a quarter turn)
+    CHECK(std::abs(wrapped(b.heading + b.headTurnCur - 1.5708f)) < 0.15f);
+}
+
+TEST_CASE("micro behaviour: a grazer makes off from someone running at it")
+{
+    auto b = grazingSheep();
+    const glm::vec2 him(0.0f, 2.0f); // in front of it
+    for (int i = 0; i < 360; ++i) {
+        b.notice(him, true);
+        b.update(1.0f / 60.0f);
+    }
+    CHECK(b.offset.z < -1.0f); // away from him
+}
+
+TEST_CASE("micro behaviour: far away, or told what to do, a grazer pays no heed")
+{
+    auto far = grazingSheep(), told = grazingSheep();
+    told.command = vf::voxel::MicroBehaviour::Command::Graze;
+    for (int i = 0; i < 60; ++i) {
+        far.notice(glm::vec2(8.0f, 0.0f), true);
+        told.notice(glm::vec2(1.0f, 0.0f), true);
+        far.update(1.0f / 60.0f);
+        told.update(1.0f / 60.0f);
+    }
+    CHECK(far.grazeBlend() > 0.9f);
+    CHECK(told.grazeBlend() == 1.0f);
+    CHECK(glm::length(glm::vec2(told.offset.x, told.offset.z)) < 0.01f);
 }

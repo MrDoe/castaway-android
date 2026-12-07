@@ -146,9 +146,9 @@ float microVoxelSize()
 // WHICH worlds microMap evaluates, one bit each. A query first selects the
 // worlds it can meet at all; evaluating every object on the map at every step
 // of every ray made the cost grow with the number of objects anywhere.
-// 160 worlds = five words (MAX_MICRO_WORLDS, micro_rig.glsl)
-uint gMicroMask[5] = uint[5](0u, 0u, 0u, 0u, 0u);
-void microClearMask() { for (int k = 0; k < 5; ++k) gMicroMask[k] = 0u; }
+// 256 worlds = eight words (MAX_MICRO_WORLDS, micro_rig.glsl)
+uint gMicroMask[8] = uint[8](0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u);
+void microClearMask() { for (int k = 0; k < 8; ++k) gMicroMask[k] = 0u; }
 
 // The frame and the box a world is sampled in (see microMapWorld).
 bool microNearWorld(int w, vec3 p, float margin)
@@ -197,7 +197,7 @@ void microSelectRay(vec3 ro, vec3 rd, float maxDist)
 float microMap(vec3 p)
 {
     float d = 1e30;
-    for (int k = 0; k < 5; ++k)
+    for (int k = 0; k < 8; ++k)
         for (uint bits = gMicroMask[k]; bits != 0u; bits &= bits - 1u) {
             const int w = k * 32 + findLSB(bits);
             d = min(d, microMapWorld(w, p, wt.uWorlds[w].geo.x,
@@ -262,7 +262,7 @@ float microMapShade(vec3 p)
 // rest-pose point exactly ON the surface and steps in along the rest normal.
 // One lookup, so a traced vase and a rasterised animal cannot disagree about
 // which cell owns the surface.
-bool microCellAppearance(int w, vec3 rest, vec3 restDir, out vec3 albedo,
+bool microCellAppearance(int w, vec3 rest, vec3 restDir, float reachK, out vec3 albedo,
                          out vec2 rr, out uint matId)
 {
     albedo = vec3(0.5);
@@ -271,7 +271,7 @@ bool microCellAppearance(int w, vec3 rest, vec3 restDir, out vec3 albedo,
     vec3 wmin = wt.uWorlds[w].lo.xyz;
     vec3 wsize = wt.uWorlds[w].hi.xyz - wmin;
     float voxel = wt.uWorlds[w].geo.x;
-    vec3 q = rest + restDir * (0.15 * voxel);
+    vec3 q = rest + restDir * (reachK * voxel);
     // Clamp the query INTO the box rather than rejecting points outside it.
     // The traced hit lies exactly ON the object's boundary by construction
     // (the trace stops where the field crosses zero, and the field is zero
@@ -364,8 +364,26 @@ bool microSurface(vec3 p, vec3 rd, out vec3 albedo, out vec2 rr, out uint matId)
             any(greaterThan(rest, wt.uWorlds[w].hi.xyz + reach)))
             continue;
         rest = microUnbone(w, rest, microBoneAt(w, rest));
-        if (microCellAppearance(w, rest, microDirToBaked(w, rd), albedo, rr, matId))
+        // The point a hair inside the surface along the ray; if no solid cell is near it (a face on
+        // the border of a brick looks into the neighbour brick, which this lookup does not leave),
+        // go deeper, a cell or two: the colour of the solid is what is wanted, and it was black.
+        const vec3 rdBaked = microDirToBaked(w, rd);
+        if (microCellAppearance(w, rest, rdBaked, 0.15, albedo, rr, matId) ||
+            microCellAppearance(w, rest, rdBaked, 0.9, albedo, rr, matId) ||
+            microCellAppearance(w, rest, rdBaked, 1.8, albedo, rr, matId))
             return true;
+        // Still nothing: the surface the field gives lies up to half a cell outside the cells, and
+        // on the outer faces of a block that can be a chunk with no cells at all. Look a cell or so
+        // to each side of the point until one has solid; a face that found none was drawn black.
+        for (int ring = 1; ring <= 3; ++ring) {
+            const float vx = wt.uWorlds[w].geo.x * 1.1 * float(ring);
+            for (int a = 0; a < 6; ++a) {
+                const vec3 off = vec3(a == 0 ? -vx : a == 1 ? vx : 0.0, a == 2 ? -vx : a == 3 ? vx : 0.0,
+                                      a == 4 ? -vx : a == 5 ? vx : 0.0);
+                if (microCellAppearance(w, rest + off, rdBaked, 0.15, albedo, rr, matId))
+                    return true;
+            }
+        }
     }
     return false;
 }
@@ -486,7 +504,8 @@ bool microTrace(vec3 ro, vec3 rd, float tMax, out float tHit, out int outWorld)
 float microVisibility(vec3 ro, vec3 rd, float maxDist)
 {
     microSelectRay(ro, rd, maxDist);
-    if ((gMicroMask[0] | gMicroMask[1] | gMicroMask[2] | gMicroMask[3] | gMicroMask[4]) == 0u)
+    if ((gMicroMask[0] | gMicroMask[1] | gMicroMask[2] | gMicroMask[3] |
+         gMicroMask[4] | gMicroMask[5] | gMicroMask[6] | gMicroMask[7]) == 0u)
         return 1.0; // nothing on the way
     // ESCAPE THE SURFACE FIRST. The traced hit point sits fractionally INSIDE
     // the solid (the bisection keeps the inside sample), so a visibility ray
@@ -545,11 +564,15 @@ float worldShadow(vec3 ro, vec3 rd)
     // sunlit (ratio 0.87 vs 0.50): the legs' ray runs lower, so the coarse
     // sample lattice straddled the occluder. The world's own baked shadow uses
     // a fine DDA, which is why the ground under it disagreed with the legs.
+    // Something standing in the sea (a reef, a fish) is not shadowed by the sea bed it stands
+    // on: the sun comes down through the water, and the coarse height field read as a wall
+    // above these objects, so the whole reef came out in the dark.
+    const bool sunk = ro.y < kWaterLevel - 0.15;
     float t = 0.05;
     for (int i = 0; i < 40; ++i) {
         vec3 sp = ro + rd * t;
         float sHf = sp.y - heightAt(sp.xz);
-        if (sHf < -0.03)
+        if (!sunk && sHf < -0.03)
             return 0.0; // below the terrain
         float sObj = objDist(sp);
         if (sObj < 1.2474 && sObj < -0.05)
@@ -676,7 +699,11 @@ vec3 shadeMicroLit(int w, vec3 p, vec3 occlP, vec3 n, vec3 rd, vec3 alb, vec2 rr
         sh = gMeshSun >= 0.0 ? gMeshSun : worldShadow(p + n * (1.0 * vs), kSunDir);
 #else
     {
-        sh = door ? 1.0 : softShadow(occlP + n * (1.0 * vs), kSunDir);
+        // An animal's skin is a staircase of its own cells: from one cell up, each
+        // step shadows the next at a low sun, and the stripes read as tree bark.
+        // Start above the steps; the shadow of body on leg stays.
+        const float lift = int(wt.uWorlds[w].bones.x) > 0 ? 3.0 * wt.uWorlds[w].geo.x : vs;
+        sh = door ? 1.0 : softShadow(occlP + n * lift, kSunDir);
         const vec3 from = p + n * (1.0 * vs);
         // A door is right against the wall: the coarse world this can march
         // painted it with blobs the wall does not have. Its mesh carries the
@@ -738,6 +765,15 @@ vec3 shadeMicroLit(int w, vec3 p, vec3 occlP, vec3 n, vec3 rd, vec3 alb, vec2 rr
                spec * sunCol() * ndl * sh +
                spec * alb * 0.30 * sunCol() * sh;
     col += alb * vec3(0.075, 0.080, 0.090) * enclosed * (0.35 + 0.65 * ao);
+    // Under the water the light is everywhere: the sea scatters the sky into every shadow, so the
+    // side of a coral that turns from the sun is a soft blue-green, not black. (Seen from above,
+    // the absorption below takes it down with the rest.)
+    if (p.y < kWaterLevel && underWater(p.xz)) {
+        const float uwDepth = kWaterLevel - p.y;
+        const float day = smoothstep(-0.10, 0.45, kSunDir.y);
+        const vec3 fill = vec3(0.10, 0.30, 0.36) * exp(-uwDepth * vec3(0.20, 0.07, 0.04)) * (0.12 + 0.88 * day);
+        col += alb * fill * (0.55 + 0.45 * clamp(n.y * 0.5 + 0.5, 0.0, 1.0)) * (0.45 + 0.55 * ao);
+    }
     if (p.y < kWaterLevel && underWater(p.xz) && !gUnderwater) {
         float depth = kWaterLevel - p.y;
         col *= exp(-depth * vec3(0.35, 0.18, 0.12) * 3.0);

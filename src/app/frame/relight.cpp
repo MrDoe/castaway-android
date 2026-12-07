@@ -31,12 +31,17 @@ void App::relightShadows(VkCommandBuffer cmd, const vf::RaymarchPush& push)
         m_relightOccludersStale = false;
         const auto t0 = std::chrono::steady_clock::now();
         vf::voxel::OccluderSet set;
-        for (const vf::voxel::MicroOccluder& o : m_microOccluders) {
+        for (size_t i = 0; i < m_microOccluders.size(); ++i) {
+            const vf::voxel::MicroOccluder& o = m_microOccluders[i];
             if (!o.field || !o.castsBaked || !(o.field->voxel > 0.f))
                 continue;
-            vf::voxel::addOccluder(set, o.aabbMin, o.aabbMax, [&o](glm::vec3 p) {
-                return o.field->sampleSdf(p - o.worldOffset);
-            });
+            vf::voxel::OccluderSet& own = m_occluderCache[i];
+            if (own.boxes.empty())
+                vf::voxel::addOccluder(own, o.aabbMin, o.aabbMax, [&o](glm::vec3 p) {
+                    return o.field->sampleSdf(p - o.worldOffset);
+                });
+            set.boxes.insert(set.boxes.end(), own.boxes.begin(), own.boxes.end());
+            set.bits.insert(set.bits.end(), own.bits.begin(), own.bits.end());
         }
         m_relightPass.setOccluders(vf::voxel::packOccluders(set));
         spdlog::info("relight: {} small objects cast shadows ({:.0f} ms)", set.boxes.size() / 2,
@@ -60,6 +65,7 @@ void App::relightShadows(VkCommandBuffer cmd, const vf::RaymarchPush& push)
     uint32_t budget = 20000;
     if (const char* e = getenv("VF_RELIGHT_BUDGET"))
         budget = uint32_t(std::max(0, atoi(e)));
+    m_relightPass.bindTargets(m_splatPass.surfelBuffer(), m_microSvoPass.meshVertexBuffer());
     using Target = vf::RelightPass::Target;
     const vf::voxel::SweepRange r = m_sunSweep.next(sun, budget);
     if (r.count)

@@ -34,6 +34,7 @@
 #include "rhi/context.hpp"
 #include "rhi/resources.hpp"
 #include "rhi/swapchain.hpp"
+#include "voxel/occluder_bits.hpp"
 #include "voxel/lamp_shadow.hpp"
 #include "voxel/grass_cards.hpp"
 #include "render/dof_pass.hpp"
@@ -84,8 +85,10 @@
 #include <cstdlib>
 #include <functional>
 #include <map>
+#include <memory>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace vf {
@@ -408,6 +411,9 @@ private:
     std::vector<vf::voxel::MicroOccluder> m_microOccluders;
     // objects marked "baked indoors": they stop lamp light (lampBlocker)
     std::vector<size_t> m_microFurniture;
+    // the world cells that furniture fills; sampling them takes ~0.1 s, so they are
+    // kept until an object is reloaded or taken away
+    std::shared_ptr<const std::unordered_set<uint64_t>> m_furnitureCells;
     // The fields the occluders point at; owning storage for the pointers.
     std::vector<vf::voxel::MicroField> m_microFields;
     // MESH-AS-GROUND-TRUTH: when a micro layer has a meshSource, the field is
@@ -852,6 +858,8 @@ private:
     vf::voxel::SunSweep m_sunSweep, m_meshSweep; // surfels, mesh corners
     uint64_t m_relightGeneration = 0, m_relightMeshGeneration = 0;
     bool m_relightTried = false;
+    // each small object's grid, so that taking one away does not sample them all again
+    std::unordered_map<size_t, vf::voxel::OccluderSet> m_occluderCache;
     bool m_relightOccludersStale = true;
     bool sunShadowsMove() const;
     void relightShadows(VkCommandBuffer cmd, const vf::RaymarchPush& push);
@@ -905,6 +913,12 @@ private:
     bool m_taaEnabled = false;
     float m_taaBlend = 0.92f; // base history blend (VF_TAA_BLEND overrides)
     bool m_taaFirstFrame = true;
+    // The camera basis of the frame in flight, turned by the TAA sub-pixel jitter (a tiny
+    // rotation, so every pass that reads the push constants agrees on it). Without it the
+    // resolve only blurs: nothing new is sampled from frame to frame. advancePrevCam()
+    // stores this basis, not the plain camera, so the reprojection matches what was drawn.
+    bool m_taaJitterOn = false;
+    glm::vec3 m_taaRight { 1.f, 0.f, 0.f }, m_taaUp { 0.f, 1.f, 0.f }, m_taaFwd { 0.f, 0.f, 1.f };
     int m_taaHistoryIdx = 0;
     // Previous-frame camera basis (vf::PrevCam, render/taa_pass.hpp). Advanced
     // at the END of every recorded frame on both paths, and SEEDED at startup
@@ -1550,10 +1564,24 @@ public:
     void gameBuildWell();
     void gameCheckWell(glm::ivec3 dug, const std::map<int, int>& removed);
     GameKeys gamePollKeys();
+    bool gameAddPad(GameKeys& keys); // false: no gamepad plugged in
+    // saved games: a slot's folder; its state, or a new game's (false: the old
+    // save could not be set aside); and the switch while playing
+    std::string gameSlotDir(int slot) const;
+    bool gameReadSlot(const std::string& dir, vf::game::GameState& state, bool& fresh);
+    void gameListSlots();
+    void gameEnterState(bool fresh);
+    void gameSwitchSlot(int slot);
     void gameFootsteps(bool moving, bool run, float walkedBefore, float dt);
     bool gameLoadAudio();                      // game/game_audio.cpp
     void gameUpdateAudio(float dt);
     void gameSpeak(const std::string& line);   // queue a voice line; "" = none
+    // He says something at a moment of play (the `say` table in game.json). Takes the
+    // event's lines in turn, and keeps quiet if it spoke the same event in the last
+    // `cooldown` seconds or is speaking now.
+    void gameSay(const std::string& event, float cooldown = 90.f);
+    // The breath below the surface, and what he says about the water (game.json "dive").
+    void gameAdvanceBreath(float dt);
     bool gameEmitterPlace(size_t i, vf::audio::Place& out);
     void gameUpdateTorch();
     bool gameLoadScript(const char* path); // game/game_script.cpp
