@@ -35,6 +35,8 @@ layout(location = 5) flat in vec3 vTint;
 // front of a blade came out half blade and the shadow of a wall behind showed through the
 // grass. The pre-pass writes the depth of the nearest SOLID card only; the colour pass then
 // keeps just the fragments at or in front of it. Nearest wins, as it does for a plant.
+// Where it wins it also EMPTIES the sums: a trunk behind had already been added there,
+// and showed through the blades in front of it.
 layout(constant_id = 0) const bool kDepthPass = false;
 
 layout(location = 0) out vec4 oA;
@@ -43,8 +45,13 @@ layout(location = 2) out vec4 oC;
 layout(location = 3) out vec4 oD;
 layout(location = 4) out vec4 oE;
 
+const float kWaterLevel = -0.9;
+
 void main()
 {
+    if ((int(pc.misc.x + 0.5) & 65536) != 0 && vWorld.y > kWaterLevel + 0.01)
+        discard; // above the sea, seen from in it (splat.frag draws the surface)
+
     // Clamp UVs: the atlas sampler is REPEAT, so edge texels would wrap.
     vec2 uv = clamp(vUV, vec2(0.0), vec2(1.0));
     // A card on a plant sheet carries its cell in the fraction of the layer,
@@ -116,12 +123,15 @@ void main()
     if (kDepthPass) {
         if (solid * rootFade < 0.6)
             discard; // an edge or a gap: leave it to the colour pass
+        oA = oB = oC = oD = oE = vec4(0.0);
         return;
     }
 
-    vec3 n = normalize(vN);
-    if (dot(n, rd) > 0.0)
-        n = -n; // blades are two-sided
+    // The ground's normal, for every blade and from either side. Turned towards the
+    // viewer (as a card's own face would be) it pointed down wherever one looked up at
+    // a blade: no sun above eye level, a pale band across the meadow that read as
+    // see-through grass.
+    const vec3 n = normalize(vN);
     const float ndl = max(dot(n, normalize(pc.sunDir.xyz)), 0.0);
     // A grounded blade has a dark root and a lit tip: the composite's sky
     // term handles the rest. Bake a simple gradient into the AO term.

@@ -1,6 +1,7 @@
 // fur_pass.cpp - upload and draw the fur cards over the micro objects.
 #include "render/fur_pass.hpp"
 #include <core/paths.hpp>
+#include "voxel/micro_rig.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -58,9 +59,9 @@ struct alignas(16) FurWorldRow {
     float arot2[4];
     float apivot[4];
     float bones[4];
-    FurBoneRow bone[12];
+    FurBoneRow bone[vf::voxel::kMicroMaxInfluences];
 };
-static_assert(sizeof(FurWorldRow) == 1408, "std140 slot size");
+static_assert(sizeof(FurWorldRow) == 1792, "std140 slot size");
 
 }  // namespace
 
@@ -168,8 +169,8 @@ bool FurPass::setObjects(const std::vector<voxel::FurObject>& objects)
         // The skeleton: segments and count are static (the rig is fixed per
         // field); the animated rotations/xforms are uploaded per frame by
         // setBoneRotations.
-        row.bones[0] = float(o.boneCount);
-        for (int bi = 0; bi < o.boneCount && bi < 12; ++bi) {
+        row.bones[0] = float(std::min(o.boneCount, vf::voxel::kMicroMaxInfluences));
+        for (int bi = 0; bi < o.boneCount && bi < vf::voxel::kMicroMaxInfluences; ++bi) {
             row.bone[bi].a[0] = o.boneSegA[size_t(bi)].x;
             row.bone[bi].a[1] = o.boneSegA[size_t(bi)].y;
             row.bone[bi].a[2] = o.boneSegA[size_t(bi)].z;
@@ -731,9 +732,9 @@ bool FurPass::init(const Context& ctx)
             cba[i].srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
             cba[i].dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
             cba[i].alphaBlendOp = VK_BLEND_OP_ADD;
-            cba[i].colorWriteMask = depthPre ? 0
-                                             : (VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
-                                                VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT);
+            // (the pre-pass writes too, unblended: zeros, see grass.frag)
+            cba[i].colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
+                                    VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
         }
         VkPipelineColorBlendStateCreateInfo cb { VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO };
         cb.attachmentCount = kAccCount;
@@ -1308,26 +1309,29 @@ void FurPass::record(VkCommandBuffer cmd, const RaymarchPush& push)
         // 4 vertices (a strip) per card, one instance per card, EVERY object
         // in one draw: the vertex shader recovers the owner from the card
         // ranges in the table.
+        // Ground foliage cards: same accumulators, same composite, grass
+        // shaders. One draw over the whole world's card set. The grass stages
+        // read pc.misc.z as the opacity slider (the shared push has tonemapLook
+        // there, which neither reads) and the wind in b.
+        RaymarchPush gp = push;
+        gp.misc.z = m_foliageOpacity;
+        gp.b = m_wind;
+        // First the nearest solid card of each pixel: it takes the depth and
+        // empties the sums of what stands behind it (a tree). It runs before
+        // the fur, which it would otherwise wipe out.
+        if (hasGrassCards) {
+            vkCmdPushConstants(cmd, m_layout, kSharedPushStages, 0, sizeof(gp), &gp);
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_grassDepthPipe);
+            vkCmdDraw(cmd, 4, uint32_t(m_grassCount), 0, 0);
+            vkCmdPushConstants(cmd, m_layout, kSharedPushStages, 0, sizeof(RaymarchPush), &push);
+        }
         if (hasFur) {
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_drawPipe);
             vkCmdDraw(cmd, 4, uint32_t(m_cardCount), 0, 0);
         }
-        // Ground foliage cards: same accumulators, same composite, grass
-        // shaders. One draw over the whole world's card set.
+        // then the colour pass keeps what is at or in front of that depth
         if (hasGrassCards) {
-            // The grass stages read pc.misc.z as the opacity slider; the
-            // shared push has tonemapLook there (post reads it, neither grass
-            // stage does). Re-push ONLY for this draw — the fur draw and the
-            // composite keep the original push / their own cp.misc.z = m_sss.
-            RaymarchPush gp = push;
-            gp.misc.z = m_foliageOpacity;
-            gp.b = m_wind; // neither grass stage reads b
-            vkCmdPushConstants(cmd, m_layout, kSharedPushStages,
-                               0, sizeof(gp), &gp);
-            // the nearest solid card of each pixel first, then the colour pass keeps what is
-            // at or in front of it (see the constant in grass.frag)
-            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_grassDepthPipe);
-            vkCmdDraw(cmd, 4, uint32_t(m_grassCount), 0, 0);
+            vkCmdPushConstants(cmd, m_layout, kSharedPushStages, 0, sizeof(gp), &gp);
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_grassDrawPipe);
             vkCmdDraw(cmd, 4, uint32_t(m_grassCount), 0, 0);
         }
