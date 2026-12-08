@@ -67,6 +67,12 @@ struct GameEmitter {
 };
 
 struct GameRuntime {
+    // afloat in deep water: the phone's tool button is then the dive button
+    bool swimming() const
+    {
+        return data.dive.enabled && player.inWater &&
+               player.pos.y < data.player.waterLevel - 1.2f;
+    }
     bool active = false;
     bool worldReady = false;  // the player has been placed in the loaded world
     bool prepareWorld = false;// a new game still has to paint beacon + marks

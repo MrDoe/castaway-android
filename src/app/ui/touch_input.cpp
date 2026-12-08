@@ -54,10 +54,11 @@ void App::drawTouchControls()
     if (const vf::game::ItemDef* held = g.data.item(g.state.equipped))
         toolName = held->toolName;
     const bool haveTool = !g.state.heldTool(g.data).empty();
+    const bool swim = g.swimming();
     const Btn btns[vf::touch::kButtonCount] = {
         { vf::TouchButton::Use, "Use", !g.prompt.empty() },
         { vf::TouchButton::Jump, "Jump", true },
-        { vf::TouchButton::Dig, toolName, haveTool },
+        { vf::TouchButton::Dig, swim ? std::string("Dive") : toolName, swim || haveTool },
         { vf::TouchButton::Swap, "Swap", g.state.tools(g.data).size() > 1 },
         { vf::TouchButton::Bag, "Bag", true },
         { vf::TouchButton::Torch, "Torch", g.state.can("torch") },
@@ -96,6 +97,13 @@ void App::drawTouchControls()
                                   IM_COL32(255, 245, 200, (col >> 24)));
             break;
         case vf::TouchButton::Dig: // a haft with a head across its top
+            if (swim) { // or, in the water, the way down
+                dl->AddTriangleFilled(ImVec2(c.x, c.y + r * 0.65f), ImVec2(c.x - r * 0.55f, c.y),
+                                      ImVec2(c.x + r * 0.55f, c.y), col);
+                dl->AddRectFilled(ImVec2(c.x - r * 0.18f, c.y - r * 0.65f),
+                                  ImVec2(c.x + r * 0.18f, c.y + r * 0.05f), col, r * 0.08f);
+                break;
+            }
             dl->AddLine(ImVec2(c.x - r * 0.35f, c.y + r * 0.65f), ImVec2(c.x + r * 0.2f, c.y - r * 0.45f),
                         col, t * 1.4f);
             dl->AddLine(ImVec2(c.x - r * 0.15f, c.y - r * 0.65f), ImVec2(c.x + r * 0.65f, c.y - r * 0.25f),

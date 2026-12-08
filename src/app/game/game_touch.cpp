@@ -21,7 +21,10 @@ GameKeys App::gameTouchKeys()
     };
     k.jump = down(TouchButton::Jump);
     k.use = down(TouchButton::Use);
-    k.dig = down(TouchButton::Dig);
+    // in the water no tool is swung: the same button dives (Jump swims up)
+    const bool swim = m_game.swimming();
+    k.dive = swim && down(TouchButton::Dig);
+    k.dig = !swim && down(TouchButton::Dig);
     k.torch = down(TouchButton::Torch);
     k.pause = down(TouchButton::Pause);
     k.bag = down(TouchButton::Bag); // the update takes the edge
